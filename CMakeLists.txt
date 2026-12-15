@@ -35,7 +35,7 @@ if(MSVC)
 endif()
 
 if(WIN32)
-    target_sources(Gtop PRIVATE windows/gpu.cpp windows/nvml.cpp windows/levelzero.cpp windows/adl.cpp)
+    target_sources(Gtop PRIVATE windows/gpu.cpp windows/nvml.cpp windows/levelzero.cpp windows/adl.cpp windows/legacy_stats.cpp)
     target_link_libraries(Gtop PRIVATE dxgi psapi pdh)
 elseif(APPLE)
     target_sources(Gtop PRIVATE

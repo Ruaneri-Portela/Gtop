@@ -12,6 +12,7 @@
 #include "core/provider.hpp"
 #include "levelzero.hpp"
 #include "adl.hpp"
+#include "legacy_stats.hpp"
 #include "nvml.hpp"
 
 #include <algorithm>
@@ -486,6 +487,12 @@ public:
 
 			const std::wstring adapterKey = luidKey(description.AdapterLuid);
 			info.adapterId = "DXGI:" + utf8(adapterKey);
+			const auto legacy = legacyStats_.sample(description.AdapterLuid, adapterKey);
+			if (!haveEngineData && legacy.busy >= 0) {
+				info.metrics.front().value = gtop::fmt::percent(legacy.busy);
+				info.metrics.front().utilization = legacy.busy;
+				for (const auto &entry : legacy.engines) info.metrics.push_back({"WDDM node " + std::to_string(entry.first), gtop::fmt::percent(entry.second), entry.second, true});
+			}
 			const auto processMemory = reading.processMemoryMiB.find(adapterKey);
 			const auto dedicated = reading.memoryMiB.find(adapterKey);
 			const auto shared = reading.sharedMemoryMiB.find(adapterKey);
@@ -495,6 +502,8 @@ public:
 				dedicated == reading.memoryMiB.end() ? -1 : dedicated->second;
 			const double sharedUsed =
 				shared == reading.sharedMemoryMiB.end() ? -1 : shared->second;
+			if (dedicatedUsed < 0 && legacy.dedicatedMiB >= 0) info.metrics.push_back({"WDDM local resident", gtop::fmt::mib(legacy.dedicatedMiB)});
+			if (sharedUsed < 0 && legacy.apertureMiB >= 0) info.metrics.push_back({"WDDM aperture resident", gtop::fmt::mib(legacy.apertureMiB)});
 
 			struct MemoryRow {
 				bool dedicated;
@@ -764,6 +773,7 @@ private:
 	GpuPdhQuery pdh_;
 	gtop::win::LevelZeroQuery levelZero_;
 	gtop::win::AdlQuery adl_;
+	gtop::win::LegacyStats legacyStats_;
 };
 
 } // namespace

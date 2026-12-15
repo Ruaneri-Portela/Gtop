@@ -12,6 +12,11 @@
 #include <sstream>
 #include <cstdlib>
 #include <cstdint>
+#include <linux/perf_event.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <memory>
+#include <set>
 #include <string>
 
 namespace {
@@ -64,6 +69,82 @@ double readCounter(const gtopfs::path &path) {
 	const double value = number(read(path));
 	return std::isfinite(value) && value >= 0 ? value : -1;
 }
+// Read hardware/driver PMU counters without MMIO access or elevated permissions.
+struct PerfCounter {
+	int fd = -1;
+	uint64_t value = 0, enabled = 0, running = 0;
+	bool ready = false;
+	~PerfCounter() { if (fd >= 0) close(fd); }
+	double sample() {
+		uint64_t data[3]{};
+		if (::read(fd, data, sizeof(data)) != sizeof(data)) { ready = false; return -1; }
+		double percent = -1;
+		if (ready && data[0] >= value && data[1] > enabled && data[2] > running) {
+			// Busy is accumulated ns; scale by running time to handle multiplexing.
+			percent = 100.0 * static_cast<double>(data[0] - value) / (data[2] - running);
+			if (!std::isfinite(percent) || percent > 105.0) percent = -1;
+		}
+		value = data[0]; enabled = data[1]; running = data[2]; ready = true;
+		return percent < 0 ? -1 : gtop::fmt::clampPercent(percent);
+	}
+};
+gtopfs::path pmuRoot(const GpuDevice &gpu) {
+	const char *root = std::getenv("GTOP_SYSFS_ROOT");
+	// Fixture sysfs must never open live host counters.
+	if (root && *root) return {};
+	const gtopfs::path devices("/sys/bus/event_source/devices");
+	std::string id = gpu.pci;
+	std::replace(id.begin(), id.end(), ':', '_');
+	const auto exact = devices / ("i915_" + id);
+	std::error_code ec;
+	if (gtopfs::exists(exact / "type", ec)) return exact;
+	// The original unqualified PMU is only used for the integrated Intel adapter.
+	if (gpu.pci == "0000:00:02.0" && gtopfs::exists(devices / "i915/type", ec)) return devices / "i915";
+	return {};
+}
+void pmuMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
+	if (gpu.driver != "i915") return;
+	const auto root = pmuRoot(gpu);
+	if (root.empty()) return;
+	static std::map<std::string, std::map<std::string, std::unique_ptr<PerfCounter>>> cache;
+	auto &counters = cache[gpu.pci];
+	if (counters.empty()) {
+		const auto type = readCounter(root / "type");
+		if (type < 0 || type > UINT32_MAX) return;
+		int cpu = 0;
+		const auto mask = read(root / "cpumask");
+		if (!mask.empty()) { try { cpu = std::stoi(mask); } catch (...) { return; } }
+		std::error_code ec;
+		for (gtopfs::directory_iterator it(root / "events", ec), end; it != end; it.increment(ec)) {
+			const std::string name = it->path().filename().string();
+			if (name.size() < 6 || name.substr(name.size()-5) != "-busy") continue;
+			const std::string config = read(it->path());
+			if (config.rfind("config=", 0) != 0) continue;
+			perf_event_attr attr{};
+			attr.size = sizeof(attr);
+			attr.type = static_cast<uint32_t>(type);
+			try { size_t pos = 0; attr.config = std::stoull(config.substr(7), &pos, 0);
+				if (pos != config.size()-7) continue;
+			} catch (...) { continue; }
+			attr.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
+			auto counter = std::make_unique<PerfCounter>();
+			counter->fd = static_cast<int>(syscall(SYS_perf_event_open, &attr, -1, cpu, -1, PERF_FLAG_FD_CLOEXEC));
+			if (counter->fd >= 0) counters.emplace(name, std::move(counter));
+		}
+	}
+	double peak = -1;
+	for (auto &entry : counters) {
+		const double busy = entry.second->sample();
+		if (busy >= 0) {
+			peak = std::max(peak, busy);
+			metrics.push_back({"PMU " + entry.first, gtop::fmt::percent(busy), busy, true});
+		}
+	}
+	const auto label = gtop::i18n::tr(gtop::i18n::Text::LabelGpu);
+	if (peak >= 0 && std::none_of(metrics.begin(), metrics.end(), [&](const gtop::Metric &m) {
+		return m.label == label && m.utilization >= 0;
+	})) metrics.push_back({label, gtop::fmt::percent(peak), peak});
+}
 } // namespace
 
 void intelMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
@@ -93,6 +174,7 @@ void intelMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
 	if (!frequency.empty() && frequencyUnit == "MHz" && !has(gtop::i18n::Text::LabelFrequency))
 		metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelFrequency),
 		                   frequency + " " + frequencyUnit});
+	pmuMetrics(gpu, metrics);
 	const auto debug = debugRoot(gpu);
 	if (!has(gtop::i18n::Text::LabelFrequency)) {
 		double actual = debugFrequency(debug, "Actual freq:");
