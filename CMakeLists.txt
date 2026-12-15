@@ -1,13 +1,79 @@
-cmake_minimum_required(VERSION 3.10)
-project(Gtop VERSION 0.1.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.16)
+project(Gtop VERSION 0.2.0 LANGUAGES CXX)
+include(CTest)
 
-add_executable(Gtop gpu.cpp iokit.cpp main.cpp)
+# Apresentação reutilizável: texto UTF-8, cores, terminal e layout.
+add_library(gtop_tui STATIC
+    core/i18n.cpp
+    tui/text.cpp
+    tui/theme.cpp
+    tui/terminal.cpp
+    tui/renderer.cpp)
+target_include_directories(gtop_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(gtop_tui PUBLIC cxx_std_17)
 
-# Linkar com frameworks do macOS
-target_link_libraries(Gtop
-    "-framework IOKit"
-    "-framework CoreFoundation"
-)
+# Aplicação: opções de linha de comando e laço de atualização.
+add_library(gtop_app STATIC
+    app/app.cpp
+    app/options.cpp)
+target_link_libraries(gtop_app PUBLIC gtop_tui)
+target_compile_definitions(gtop_app PUBLIC GTOP_VERSION="${PROJECT_VERSION}")
 
-# Definir padrão C++ moderno
-target_compile_features(Gtop PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(gtop_tui PUBLIC /utf-8)
+    target_compile_options(gtop_app PUBLIC /utf-8)
+    target_compile_definitions(gtop_tui PUBLIC _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(gtop_app PUBLIC _CRT_SECURE_NO_WARNINGS)
+endif()
+
+add_executable(Gtop main.cpp)
+target_link_libraries(Gtop PRIVATE gtop_app)
+if(MSVC)
+    target_compile_definitions(Gtop PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(Gtop PRIVATE /utf-8)
+endif()
+
+if(WIN32)
+    target_sources(Gtop PRIVATE windows/gpu.cpp windows/nvml.cpp windows/levelzero.cpp)
+    target_link_libraries(Gtop PRIVATE dxgi psapi pdh)
+elseif(APPLE)
+    target_sources(Gtop PRIVATE
+        apple/display.cpp apple/gpu.cpp apple/iokit.cpp apple/npu.cpp)
+    target_link_libraries(Gtop PRIVATE
+        "-framework IOKit" "-framework CoreFoundation")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(Gtop PRIVATE
+        linux/gpu.cpp linux/intel.cpp linux/nvidia.cpp
+        linux/vulkan.cpp linux/embedded.cpp linux/raspberry.cpp)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+        target_link_libraries(Gtop PRIVATE stdc++fs)
+    endif()
+else()
+    message(FATAL_ERROR "Gtop requires Windows, macOS, or Linux")
+endif()
+
+if(BUILD_TESTING)
+    add_executable(GtopTuiTextTest tests/tui_text.cpp)
+    target_link_libraries(GtopTuiTextTest PRIVATE gtop_tui)
+    add_test(NAME TuiText COMMAND GtopTuiTextTest)
+
+    add_executable(GtopRendererLayoutTest tests/renderer_layout.cpp)
+    target_link_libraries(GtopRendererLayoutTest PRIVATE gtop_tui)
+    add_test(NAME RendererLayout COMMAND GtopRendererLayoutTest)
+
+    add_executable(GtopI18nTest tests/i18n.cpp)
+    target_link_libraries(GtopI18nTest PRIVATE gtop_tui)
+    add_test(NAME I18n COMMAND GtopI18nTest)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(GtopLinuxFixtureTest
+            tests/linux_gpu_fixture.cpp
+            linux/gpu.cpp linux/intel.cpp linux/nvidia.cpp
+            linux/vulkan.cpp linux/embedded.cpp linux/raspberry.cpp)
+        target_link_libraries(GtopLinuxFixtureTest PRIVATE gtop_tui)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+            target_link_libraries(GtopLinuxFixtureTest PRIVATE stdc++fs)
+        endif()
+        add_test(NAME LinuxGpuFixtures COMMAND GtopLinuxFixtureTest)
+    endif()
+endif()

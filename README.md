@@ -1,89 +1,213 @@
-# GTOP - GPU Monitor for macOS
+# Gtop — monitor de GPUs
 
-**GTOP** is a command-line GPU monitoring tool for macOS that uses IOKit APIs (IOAccelerator, IOReport, and IOHID) to display real-time GPU usage, power consumption, and per-process GPU activity in a `top`-like interface.[1][2][3]
+Monitor de GPU para terminal em C++17, com TUI responsiva e coleta nativa em
+Windows, Linux e macOS. A interface é centralizada em uma coluna de leitura,
+adapta o layout à largura/altura do terminal e permite navegar entre GPUs e
+processos.
 
-## Overview
+## Recursos
 
-GTOP provides detailed GPU metrics by leveraging:
+- Painel por GPU com utilização, memória dedicada/compartilhada, engines,
+  processos e tabelas específicas de cada driver.
+- Navegação: setas para percorrer processos, `Tab` para trocar de GPU e um card
+  no topo com todos os dados do processo selecionado.
+- Interface em inglês (EN_US) e português do Brasil (PT_BR), com detecção por
+  ambiente e opção `--lang`.
+- Bordas Unicode com fallback ASCII (`--ascii`), cores ANSI opcionais
+  (`NO_COLOR`, `--no-color`, `--color`) e layout que se ajusta ao
+  redimensionamento.
+- Modos `--once` (uma amostra), `--frames N` e `--no-clear` para logging.
+- Windows: DXGI, contadores PDH de GPU Engine/Adapter Memory/Process Memory,
+  NVML para NVIDIA e Level Zero Sysman para Intel.
+- Linux: DRM em `/sys/class/drm`, `fdinfo` em `/proc`, hwmon (temperatura,
+  potência, ventoinha), `nvidia-smi`, Vulkan, devfreq (Jetson) e filas VideoCore.
+- macOS: IOKit/IOAccelerator, IOReport (frequência, potência, energia) e IOHID.
 
-- **IOKit/IOAccelerator** for GPU discovery and `PerformanceStatistics` dictionary reading (utilization, memory, scenes, recoveries, etc.).[4][5]
-- **IOReport** (via private `libIOReport.dylib`) for:
-  - GPU performance states (P-states) → weighted average frequency and voltage.[6][1]
-  - Energy consumption (mJ/µJ/nJ → mW/W power calculation).[1][6]
-  - Utilization stats ("GPU Stats", "Energy Model" groups).[7][1]
-- **IOHID** fallback for GPU temperature sensors when IOReport doesn't provide it.[2][6]
-- Per-process tracking: GPU time deltas to compute usage %, APIs (e.g., Metal), sorted by highest usage.
+## Compilar e executar
 
-Supports multiple GPUs, discovered via `IOAccelerator` class iteration.[2][4]
+No Linux/Raspberry Pi/Jetson, instale `cmake` e `g++`; no Windows, use CMake e
+Visual Studio com Windows SDK; no macOS, use as Command Line Tools do Xcode.
 
-## Features
-
-- Real-time refresh (1s interval, ANSI clear screen).
-- Global stats per GPU: device/renderer/tiler utilization, system/driver/PB memory, tiled scenes, splits/recoveries, freq (MHz), voltage (V), power (W), temp (°C).
-- Process table: PID, GPU %, APIs, process name (sorted by usage).
-- Handles Apple Silicon natively; partial support for older Intel/dedicated GPUs.
-
-## Requirements
-
-- macOS 12+ (optimized for Apple Silicon; some metrics unavailable on older Intel GPUs).[4][2]
-- Xcode/Command Line Tools with C++17+ support.
-- Frameworks: CoreFoundation, IOKit, IOHIDEventSystem.
-
-## Build
-
-```bash
-clang++ -std=c++17 \
-  -framework CoreFoundation \
-  -framework IOKit \
-  -framework IOSurface \
-  -o gtop \
-  main.cpp gpu.cpp iokit.cpp
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+./build/Gtop                 # Linux/macOS
+.\build\Release\Gtop.exe      # Windows
 ```
 
-Adjust source files as needed.
+Exemplos:
 
-## Usage
-
-```bash
-./gtop
+```sh
+Gtop                         # TUI interativa
+Gtop --once                  # uma amostra e sai
+Gtop --frames 3              # três amostras (útil em CI)
+Gtop --interval 500ms        # atualiza a cada 0,5 s
+Gtop --lang pt_BR            # interface em português
+Gtop --ascii --no-color      # terminal conservador
 ```
 
-**Output example** (per GPU):
+## Controles
+
+| Tecla | Ação |
+| --- | --- |
+| `q`, `Ctrl+C` | Sair |
+| `↑` / `↓` | Processo anterior / próximo (com rotação) |
+| `PgUp` / `PgDn` | Pular 10 processos |
+| `Home` / `End` | Primeiro / último processo |
+| `Tab` / `Shift+Tab` | Próxima / GPU anterior |
+| `←` / `→` | Também troca de GPU |
+| `r` | Forçar atualização |
+| `+` / `-` | Intervalo mais rápido / mais lento |
+| `p`, espaço | Pausar / retomar |
+| `h`, `?` | Mostrar / esconder ajuda |
+
+Em terminais largos a ajuda aparece como coluna lateral; em terminais estreitos
+ela é exibida acima do conteúdo. Em terminais baixos, tabelas extras são
+omitidas para preservar a lista de processos navegável.
+
+## Idiomas
+
+O catálogo fica em `core/i18n.cpp` e é indexado por um enum tipado
+(`core/i18n.hpp`), então textos ausentes falham nos testes.
+
+```sh
+Gtop --lang en_US
+Gtop --lang pt_BR
+Gtop --lang auto            # usa GTOP_LANG, LC_ALL, LC_MESSAGES ou LANG
+GTOP_LANG=pt_BR Gtop
 ```
-GPU #0
-  Name: Apple M4 Pro GPU (16 cores)
 
-  Stats: device=45%  renderer=52%  tiler=38%  alloc_sys=128.5MB  in_use_sys=245.3MB  in_use_drv=89.2MB  pb_alloc=512MB
-           tiled=1567MB  splits=2345  recov=0  freq=2450MHz  volt=1.05V  watts=23.4W  temp=67.2C
+Sem `--lang`, o padrão é a variável de ambiente (quando reconhecida) ou EN_US.
+Os testes forçam EN_US para manter as fixtures determinísticas.
 
-  Processes:
-    PID     GPU %     API            NAME
-     1234   34.2%     Metal         Blender
-     5678   12.1%     Metal,OpenCL  Safari
+## Opções
+
+```
+--once              imprime uma amostra e sai
+--frames <n>        sai após n amostras
+--interval <valor>  intervalo de atualização (500ms, 2s, 1000)
+--no-clear          acrescenta quadros em vez de redesenhar
+--no-alt-screen     não usa a tela alternativa
+--no-color          desativa cores ANSI
+--color             força cores ANSI
+--ascii             bordas e gráficos somente ASCII
+--lang <código>     idioma: en_US, pt_BR ou auto
+-h, --help          mostra a ajuda
+-v, --version       mostra a versão
 ```
 
-Press `Ctrl+C` to exit.
+Percentuais por processo precisam de duas amostras; na primeira podem aparecer
+como `N/A`.
 
-## Limitations
+## Arquitetura
 
-- **Private APIs**: IOReport is undocumented and may change across macOS versions (functions loaded via `dlopen`).[7][1]
-- **GPU Support**: Not all metrics (e.g., temp, certain channels) available on every GPU (esp. older Intel/dedicated).[5][4]
-- **Permissions**: Runs as user; no sudo needed, but some IOHID sensors may require entitlements in sandboxed apps.
+```
+app/       opções de linha de comando e laço de atualização
+core/      modelo de dados, formatação de valores e catálogo i18n
+tui/       terminal multiplataforma, layout/renderer, texto UTF-8 e tema
+windows/   provedor DXGI + PDH, NVML e Level Zero Sysman
+linux/     provedor DRM/sysfs/proc + módulos Intel, NVIDIA, Vulkan, Jetson, VideoCore
+apple/     provedor IOKit/IOReport/IOHID
+tests/     texto, layout responsivo, i18n e fixtures Linux
+```
 
-## License
+O contrato entre a TUI e os sistemas operacionais é `core/provider.hpp`: cada
+plataforma implementa `GpuProvider::sample()` e devolve um `Sample` com GPUs,
+métricas, processos e tabelas. O renderer não conhece nenhum driver; os módulos
+de plataforma não imprimem nada.
 
-Apache License 2.0. See `LICENSE` or source headers.[1]
+## Plataformas
 
-**Author**: Ruaneri Portela (ruaneriportela@outlook.com)  
-**Copyright**: 2026  
+### Windows
 
-For issues or contributions: fork and PR on GitHub (if published).
+`windows/gpu.cpp` enumera adaptadores de hardware via DXGI e combina:
 
-Fontes
-[1] WIP decompile of private IOKit library, IOReport https://github.com/dehydratedpotato/IOReport_decompile
-[2] A tool to get GPU information from Intel and Apple silicon based macs https://iosexample.com/a-tool-to-get-gpu-information-from-intel-and-apple-silicon-based-macs/
-[3] GitHub - palle-k/SwiftyGPU: A simple command line GPU usage monitor for macOS https://github.com/palle-k/SwiftyGPU
-[4] Programmatically get GPU percent usage in OS X https://stackoverflow.com/questions/10110658/programmatically-get-gpu-percent-usage-in-os-x
-[5] What is the meaning of the keys in the GPU[@"PerformanceStatistics"]? https://stackoverflow.com/questions/56361500/what-is-the-meaning-of-the-keys-in-the-gpuperformancestatistics
-[6] [RFC] Programmatic Energy Consumption Measurement ... https://github.com/ml-energy/zeus/issues/159
-[7] GitHub - freedomtan/test-ioreport: A little program to show how to dump all the IOKit IOReport information https://github.com/freedomtan/test-ioreport
+- **PDH** (`GPU Engine`, `GPU Adapter Memory`, `GPU Process Memory`) para
+  utilização por engine/processo e memória dedicada/compartilhada por adaptador
+  e por processo. Os contadores são sincronizados a cada amostra, sem dormir
+  dentro da coleta.
+- **NVML** (`nvml.dll`, carregada dinamicamente) para NVIDIA: temperatura,
+  potência e limite, clocks, utilização de memória, encoder e decoder.
+- **Level Zero Sysman** (`ze_loader.dll`, carregada dinamicamente) para Intel:
+  frequência, temperatura e potência quando o driver as expõe. No Linux o
+  mesmo caminho Sysman existe, mas o Gtop não o usa no provedor Linux.
+
+Quando um driver não expõe temperatura/potência (caso comum em iGPUs no
+Windows), o painel mostra `N/A` e uma nota em vez de inventar valores. A VRAM
+dedicada e a compartilhada são exibidas juntas; o medidor mais usado fica em
+destaque e o outro em tom apagado.
+
+### Linux / Intel / NVIDIA / Raspberry Pi
+
+- `linux/gpu.cpp` enumera cada placa em `/sys/class/drm`, mostra driver, vendor
+  e PCI, recolhe clientes e engines de `/proc/<pid>/fdinfo` e desenha um bloco
+  independente por dispositivo. Clientes DRM são deduplicados por
+  `drm-client-id` para não contar de novo FDs herdados por `fork()`/`dup()`.
+- Memória dedicada (`mem_info_vram_*`) e compartilhada/GTT (`mem_info_gtt_*`)
+  são exibidas juntas, com destaque para a mais usada. `hwmon` fornece
+  temperatura, potência média/limite (ou energia por delta) e ventoinha.
+- `linux/intel.cpp` complementa métricas Intel (GT busy, frequência,
+  temperatura); `linux/nvidia.cpp` consulta `nvidia-smi` (utilização, memória,
+  temperatura, clock, encoder/decoder e `pmon` por processo);
+  `linux/vulkan.cpp` complementa a enumeração DRM via Vulkan (útil no WSL);
+  `linux/embedded.cpp` cobre devfreq/nvgpu do Jetson e
+  `linux/raspberry.cpp` exibe filas V3D e busy por engine.
+- APIs por processo são inferidas pelos mapas de bibliotecas (Vulkan, OpenCL,
+  OpenGL/EGL, CUDA, Level Zero, Direct3D via VKD3D/DXVK).
+
+### Raspberry Pi / Jetson
+
+- O DRM `v3d` é enumerado por dispositivo; as filas `gpu_stats` e o busy por
+  engine aparecem em uma tabela própria. Processos/clientes expostos pelo
+  kernel são coletados via `/proc/<pid>/fdinfo`.
+- Smoke tests reais: Raspberry Pi 5 Model B (Debian 13, aarch64) e Raspberry Pi
+  4 Model B (aarch64), além de Jetson via `/sys/class/devfreq` com driver
+  `nvgpu`.
+- GCC anterior ao 8 usa `std::experimental::filesystem`; o CMake também liga
+  `stdc++fs` para versões GNU anteriores à 9.
+
+### macOS
+
+`apple/display.cpp` monta o `Sample`; `apple/gpu.cpp` monitora a GPU e
+`apple/npu.cpp` calcula a potência média do Neural Engine em watts pelo delta
+de energia dos canais `ANE Energy` do IOReport. Se o canal estiver ausente, a
+NPU mostra `N/A`. Potência não representa percentual de utilização.
+
+- **IOKit/IOAccelerator** para descoberta e `PerformanceStatistics`
+  (utilização, memória, cenas, recuperações).
+- **IOReport** para P-states (frequência/tensão médias ponderadas), energia
+  (mJ/µJ/nJ → W) e estatísticas de utilização.
+- **IOHID** como fallback de sensores de temperatura.
+- Processos: delta de tempo de GPU por cliente, APIs (Metal etc.) e nome,
+  ordenados por uso.
+
+## Testes
+
+```sh
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+- `TuiText`: largura UTF-8, truncamento, padding, medidores e quebra de linha.
+- `RendererLayout`: garante que cada quadro interativo tem exatamente a largura
+  e a altura do terminal, testa o card de seleção e a ajuda lateral.
+- `I18n`: valida o catálogo EN/PT e o parsing de idioma.
+- `LinuxGpuFixtures` (Linux): fixtures de V3D/proc e Jetson/devfreq sem
+  hardware real.
+
+## Limitações
+
+- APIs por processo indicam a runtime carregada, não provam qual API submeteu
+  cada trabalho.
+- Percentuais individuais dependem de contadores que o driver exponha; drivers
+  antigos podem mostrar `N/A`.
+- Temperatura/potência de iGPU dependem do driver (Level Zero no Windows,
+  hwmon no Linux). Quando ausentes, o Gtop mostra `N/A`.
+- IOReport no macOS é uma API privada, carregada via `dlopen`, e pode mudar
+  entre versões.
+
+## Licença
+
+Apache License 2.0. Veja `LICENSE` ou os cabeçalhos dos arquivos.
+
+**Autor**: Ruaneri Portela (ruaneriportela@outlook.com)
+**Copyright**: 2026

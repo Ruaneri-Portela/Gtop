@@ -51,9 +51,8 @@ namespace IOReport {
     int64_t (*SimpleGetIntegerValue)(CFDictionaryRef, int32_t) = nullptr;
 
     void try_load() {
-        if (not try_loaded){ 
-            try_loaded = true;
-        }
+        if (try_loaded) return;
+        try_loaded = true;
 
         //? This file does not actually exist if searched for in the Mac OS path,
         // however its functions are in the Mac OS libs cache.

@@ -19,6 +19,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOTypes.h>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <cstring>
 #include <sys/_types/_pid_t.h>
@@ -75,7 +76,7 @@ class GPU {
     std::string driver;
     std::string io_path;
 
-    PerformanceStatistics statistics;
+    PerformanceStatistics statistics{};
 
     std::chrono::nanoseconds prev_gpu_elapsed{0};
     uint64_t actual_gpu_internal_time = 0;
@@ -84,7 +85,7 @@ class GPU {
     std::unordered_map<pid_t, std::tuple<GPUActivities, uint64_t, double>> last_activities;
     std::unordered_map<pid_t, std::tuple<GPUActivities, uint64_t, double>> actual_activities;
 
-    int64_t core_count;
+    int64_t core_count = 0;
 
     std::vector<std::tuple<uint32_t, uint32_t>> gpu_table;
     uint32_t max_freq = 0;
@@ -107,6 +108,8 @@ class GPU {
 
   public:
     GPU(io_object_t io_accelerator);
+    GPU(const GPU &) = delete;
+    GPU &operator=(const GPU &) = delete;
 
     const std::unordered_map<pid_t, std::tuple<GPUActivities, uint64_t, double>> &
     get_activities() const;
@@ -121,11 +124,11 @@ class GPU {
 
 class IOGPU {
   private:
-    std::vector<GPU> gpus;
+    std::deque<GPU> gpus;
     static bool iterator_gpu_callback(io_object_t object, void *data);
     static void ioReportTryLoad();
 
   public:
     IOGPU();
-    std::vector<GPU> &get_gpus();
+    std::deque<GPU> &get_gpus();
 };

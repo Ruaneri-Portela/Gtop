@@ -357,7 +357,7 @@ void GPU::lookup(io_object_t io_accelerator) {
 
 GPU::GPU(io_object_t ioAccelerator) {
     // Save full path to fast refresh on some stats, eg. memory
-    io_name_t path;
+    io_string_t path;
     if (IORegistryEntryGetPath(ioAccelerator, kIOServicePlane, path) != KERN_SUCCESS){
         return;
     }
@@ -418,6 +418,7 @@ GPU::GPU(io_object_t ioAccelerator) {
         //? Create subscription
         CFMutableDictionaryRef sub_channels = nullptr;
         subscription = IOReport::CreateSubscription(nullptr, channels, &sub_channels, 0, nullptr);
+        if (sub_channels) CFRelease(sub_channels);
 
         if (subscription == nullptr) {
             return;
@@ -425,7 +426,6 @@ GPU::GPU(io_object_t ioAccelerator) {
 
         //? Take Initial Sample
         prev_sample = IOReport::CreateSamples(subscription, channels, nullptr);
-        CFRelease(sub_channels);
         prev_sample_time = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
     }
     lookup_process_percentage();
@@ -587,8 +587,12 @@ bool GPU::refresh() {
     IOObjectRelease(ioAccelerator);
 
     //? IO Report provide Clock, Wattage and Temperature (but the last not work)
-    if (IOReport::lib_handle) {
+    if (subscription && channels && prev_sample) {
         CFDictionaryRef current_sample = IOReport::CreateSamples(subscription, channels, nullptr);
+        if (!current_sample) {
+            lookup_process_percentage();
+            return true;
+        }
 
         auto currentTime = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
         auto delta_time = currentTime - prev_sample_time;
@@ -628,6 +632,7 @@ const std::string &GPU::get_name() const { return name; }
 const int64_t &GPU::get_core_count() const { return core_count; }
 
 GPU::~GPU() {
+    if (subscription) CFRelease(subscription);
     if (prev_sample) { 
         CFRelease(prev_sample);
     }
@@ -654,6 +659,6 @@ IOGPU::IOGPU() {
     io_service_class_interator("IOAccelerator", iterator_gpu_callback, this);
 }
 
-std::vector<GPU> &IOGPU::get_gpus() { 
+std::deque<GPU> &IOGPU::get_gpus() {
     return gpus; 
 }

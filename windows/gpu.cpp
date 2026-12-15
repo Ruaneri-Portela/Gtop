@@ -1,0 +1,709 @@
+#define NOMINMAX
+#include <windows.h>
+#include <dxgi1_4.h>
+#include <tlhelp32.h>
+#include <psapi.h>
+#include <pdh.h>
+
+#include "core/format.hpp"
+#include "core/i18n.hpp"
+#include "core/provider.hpp"
+#include "levelzero.hpp"
+#include "nvml.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cwctype>
+#include <iomanip>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr wchar_t kGpuEnginePath[] = L"\\GPU Engine(*)\\Utilization Percentage";
+constexpr wchar_t kGpuMemoryPath[] = L"\\GPU Adapter Memory(*)\\Dedicated Usage";
+constexpr wchar_t kGpuSharedMemoryPath[] = L"\\GPU Adapter Memory(*)\\Shared Usage";
+constexpr wchar_t kGpuProcessMemoryPath[] = L"\\GPU Process Memory(*)\\Local Usage";
+constexpr wchar_t kGpuProcessSharedMemoryPath[] =
+	L"\\GPU Process Memory(*)\\Non Local Usage";
+
+struct EngineCounter {
+	DWORD pid = 0;
+	std::wstring luid;
+	std::wstring engine;
+	double percent = 0;
+};
+
+struct PdhReading {
+	std::vector<EngineCounter> engines;
+	std::map<std::wstring, double> memoryMiB;
+	std::map<std::wstring, double> sharedMemoryMiB;
+	std::map<std::wstring, std::map<DWORD, double>> processMemoryMiB;
+};
+
+enum class InstanceKind { Engine, AdapterMemory, ProcessMemory };
+
+std::string utf8(const std::wstring &value) {
+	if (value.empty()) return {};
+	const int size = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, nullptr, 0,
+	                                   nullptr, nullptr);
+	if (size <= 1) return {};
+	std::string result(static_cast<size_t>(size), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, result.data(), size, nullptr,
+	                   nullptr);
+	result.pop_back();
+	return result;
+}
+
+std::wstring lower(std::wstring value) {
+	std::transform(value.begin(), value.end(), value.begin(),
+	               [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+	return value;
+}
+
+bool parseInstance(const std::wstring &path, InstanceKind kind, DWORD &pid,
+                   std::wstring &luid, std::wstring &engine) {
+	const auto open = path.find(L'(');
+	const auto close = path.rfind(L')');
+	if (open == std::wstring::npos || close == std::wstring::npos || close <= open)
+		return false;
+	const std::wstring instance = path.substr(open + 1, close - open - 1);
+	const auto luidAt = instance.find(L"luid_");
+	if (luidAt == std::wstring::npos) return false;
+	auto physAt = instance.find(L"_phys", luidAt);
+	if (physAt == std::wstring::npos) physAt = instance.size();
+	luid = lower(instance.substr(luidAt, physAt - luidAt));
+	if (kind == InstanceKind::AdapterMemory) return true;
+	const auto pidAt = instance.find(L"pid_");
+	if (pidAt == std::wstring::npos) return false;
+	try {
+		pid = static_cast<DWORD>(std::stoul(instance.substr(pidAt + 4)));
+	} catch (...) {
+		return false;
+	}
+	if (kind == InstanceKind::ProcessMemory) return true;
+	const auto engineAt = instance.find(L"_engtype_", luidAt);
+	engine = engineAt == std::wstring::npos ? L"GPU" : instance.substr(engineAt + 9);
+	if (engine.empty()) engine = L"GPU";
+	return true;
+}
+
+// Mantém uma consulta PDH viva entre amostras. Instâncias mudam quando
+// processos abrem/fecham, então os contadores são sincronizados a cada leitura.
+class GpuPdhQuery {
+public:
+	GpuPdhQuery() {
+		if (PdhOpenQueryW(nullptr, 0, &query_) != ERROR_SUCCESS) {
+			query_ = nullptr;
+			return;
+		}
+		sync(engineCounters_, kGpuEnginePath, InstanceKind::Engine);
+		sync(memoryCounters_, kGpuMemoryPath, InstanceKind::AdapterMemory);
+		sync(sharedMemoryCounters_, kGpuSharedMemoryPath,
+		     InstanceKind::AdapterMemory);
+		sync(processMemoryCounters_, kGpuProcessMemoryPath,
+		     InstanceKind::ProcessMemory);
+		sync(processSharedMemoryCounters_, kGpuProcessSharedMemoryPath,
+		     InstanceKind::ProcessMemory);
+		if (PdhCollectQueryData(query_) == ERROR_SUCCESS) {
+			// Uma janela curta de baseline deixa a primeira amostra útil
+			// (inclusive em --once) sem esperar o intervalo completo da TUI.
+			Sleep(250);
+			if (PdhCollectQueryData(query_) == ERROR_SUCCESS) {
+				readEngines(initialEngines_);
+				primed_ = true;
+			}
+		}
+	}
+
+	~GpuPdhQuery() {
+		if (query_) PdhCloseQuery(query_);
+	}
+
+	PdhReading read() {
+		PdhReading result;
+		if (!query_) return result;
+		sync(engineCounters_, kGpuEnginePath, InstanceKind::Engine);
+		sync(memoryCounters_, kGpuMemoryPath, InstanceKind::AdapterMemory);
+		sync(sharedMemoryCounters_, kGpuSharedMemoryPath,
+		     InstanceKind::AdapterMemory);
+		sync(processMemoryCounters_, kGpuProcessMemoryPath,
+		     InstanceKind::ProcessMemory);
+		sync(processSharedMemoryCounters_, kGpuProcessSharedMemoryPath,
+		     InstanceKind::ProcessMemory);
+		if (primed_ && !baselineConsumed_) {
+			// Primeira leitura: usa o baseline curto do construtor.
+			baselineConsumed_ = true;
+			result.engines = std::move(initialEngines_);
+			initialEngines_.clear();
+			readMemory(result);
+			return result;
+		}
+		if (PdhCollectQueryData(query_) != ERROR_SUCCESS) return result;
+
+		// Memória é um valor instantâneo e já é válida na primeira coleta.
+		readMemory(result);
+
+		// Contadores de taxa precisam de duas coletas para um delta confiável.
+		if (!primed_) {
+			primed_ = true;
+			return result;
+		}
+		readEngines(result.engines);
+		return result;
+	}
+
+private:
+	struct Entry {
+		PDH_HCOUNTER counter = nullptr;
+		std::wstring path;
+		std::wstring luid;
+		std::wstring engine;
+		DWORD pid = 0;
+	};
+
+	void readMemory(PdhReading &result) {
+		const auto readCounters = [](const std::vector<Entry> &entries,
+		                             auto &target, auto &&key) {
+			for (const auto &entry : entries) {
+				PDH_FMT_COUNTERVALUE value{};
+				DWORD type = 0;
+				if (PdhGetFormattedCounterValue(entry.counter, PDH_FMT_DOUBLE, &type,
+				                                &value) != ERROR_SUCCESS)
+					continue;
+				// 1 = PDH_CSTATUS_NEW_DATA; some SDK headers do not expose the name.
+				if (value.CStatus != ERROR_SUCCESS && value.CStatus != 1) continue;
+				if (!std::isfinite(value.doubleValue) || value.doubleValue < 0) continue;
+				key(target, entry) += value.doubleValue / 1048576.0;
+			}
+		};
+		readCounters(memoryCounters_, result.memoryMiB,
+		             [](auto &map, const Entry &entry) -> double & {
+			             return map[entry.luid];
+		             });
+		readCounters(sharedMemoryCounters_, result.sharedMemoryMiB,
+		             [](auto &map, const Entry &entry) -> double & {
+			             return map[entry.luid];
+		             });
+		readCounters(processMemoryCounters_, result.processMemoryMiB,
+		             [](auto &map, const Entry &entry) -> double & {
+			             return map[entry.luid][entry.pid];
+		             });
+		readCounters(processSharedMemoryCounters_, result.processMemoryMiB,
+		             [](auto &map, const Entry &entry) -> double & {
+			             return map[entry.luid][entry.pid];
+		             });
+	}
+
+	void readEngines(std::vector<EngineCounter> &target) {
+		for (const auto &entry : engineCounters_) {
+			PDH_FMT_COUNTERVALUE value{};
+			DWORD type = 0;
+			if (PdhGetFormattedCounterValue(entry.counter, PDH_FMT_DOUBLE, &type,
+			                                &value) != ERROR_SUCCESS)
+				continue;
+			if (value.CStatus != ERROR_SUCCESS && value.CStatus != 1) continue;
+			if (!std::isfinite(value.doubleValue)) continue;
+			target.push_back({entry.pid, entry.luid, entry.engine,
+			                  std::max(0.0, value.doubleValue)});
+		}
+	}
+
+	void sync(std::vector<Entry> &entries, const wchar_t *wildcard,
+	          InstanceKind kind) {
+		if (!query_) return;
+		DWORD characters = 0;
+		PdhExpandWildCardPathW(nullptr, wildcard, nullptr, &characters, 0);
+		std::vector<wchar_t> paths(characters);
+		if (characters == 0 ||
+		    PdhExpandWildCardPathW(nullptr, wildcard, paths.data(), &characters, 0) !=
+		        ERROR_SUCCESS)
+			return;
+
+		std::set<std::wstring> current;
+		for (const wchar_t *path = paths.data(); *path; path += wcslen(path) + 1)
+			current.insert(path);
+
+		entries.erase(std::remove_if(entries.begin(), entries.end(),
+		                             [&](Entry &entry) {
+			                             if (current.count(entry.path)) return false;
+			                             PdhRemoveCounter(entry.counter);
+			                             return true;
+		                             }),
+		              entries.end());
+
+		std::set<std::wstring> existing;
+		for (const auto &entry : entries) existing.insert(entry.path);
+		for (const wchar_t *path = paths.data(); *path; path += wcslen(path) + 1) {
+			const std::wstring value(path);
+			if (existing.count(value)) continue;
+			DWORD pid = 0;
+			std::wstring luid, engine;
+			if (!parseInstance(value, kind, pid, luid, engine)) continue;
+			PDH_HCOUNTER counter = nullptr;
+			// Nome em inglês: funciona mesmo em Windows localizado.
+			if (PdhAddEnglishCounterW(query_, path, 0, &counter) == ERROR_SUCCESS)
+				entries.push_back({counter, value, luid, engine, pid});
+		}
+	}
+
+	PDH_HQUERY query_ = nullptr;
+	std::vector<Entry> engineCounters_;
+	std::vector<Entry> memoryCounters_;
+	std::vector<Entry> sharedMemoryCounters_;
+	std::vector<Entry> processMemoryCounters_;
+	std::vector<Entry> processSharedMemoryCounters_;
+	std::vector<EngineCounter> initialEngines_;
+	bool primed_ = false;
+	bool baselineConsumed_ = false;
+};
+
+std::wstring luidKey(const LUID &luid) {
+	std::wostringstream out;
+	out << L"luid_0x" << std::hex << std::setw(8) << std::setfill(L'0')
+	    << static_cast<unsigned long>(luid.HighPart) << L"_0x" << std::setw(8)
+	    << luid.LowPart;
+	return lower(out.str());
+}
+
+std::map<DWORD, std::wstring> processNames() {
+	std::map<DWORD, std::wstring> result;
+	HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snapshot == INVALID_HANDLE_VALUE) return result;
+	PROCESSENTRY32W entry{};
+	entry.dwSize = sizeof(entry);
+	if (Process32FirstW(snapshot, &entry)) {
+		do {
+			result[entry.th32ProcessID] = entry.szExeFile;
+		} while (Process32NextW(snapshot, &entry));
+	}
+	CloseHandle(snapshot);
+	return result;
+}
+
+std::string apiModules(HANDLE process) {
+	HMODULE modules[2048];
+	DWORD needed = 0;
+	if (!EnumProcessModulesEx(process, modules, sizeof(modules), &needed,
+	                         LIST_MODULES_ALL))
+		return {};
+	const DWORD count =
+		(std::min<DWORD>)(needed / sizeof(HMODULE), 2048);
+	std::string apis;
+	for (DWORD i = 0; i < count; ++i) {
+		wchar_t module[MAX_PATH]{};
+		if (!GetModuleBaseNameW(process, modules[i], module, MAX_PATH)) continue;
+		std::wstring name(module);
+		std::transform(name.begin(), name.end(), name.begin(),
+		               [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+		const auto add = [&](const wchar_t *needle, const char *api) {
+			if (name.find(needle) != std::wstring::npos &&
+			    apis.find(api) == std::string::npos) {
+				if (!apis.empty()) apis += ",";
+				apis += api;
+			}
+		};
+		add(L"vulkan-1", "Vulkan");
+		add(L"opencl", "OpenCL");
+		add(L"opengl32", "OpenGL");
+		add(L"d3d9", "Direct3D 9");
+		add(L"d3d10", "Direct3D 10");
+		add(L"d3d11", "Direct3D 11");
+		add(L"d3d12", "Direct3D 12");
+		add(L"nvapi", "NVAPI");
+		add(L"nvcuda", "CUDA");
+	}
+	return apis;
+}
+
+std::string vendorName(UINT id) {
+	switch (id) {
+	case 0x8086: return "Intel";
+	case 0x10de: return "NVIDIA";
+	case 0x1002: return "AMD";
+	case 0x1414: return "Microsoft";
+	default: return "Vendor 0x" + std::to_string(id);
+	}
+}
+
+struct AdapterUsage {
+	std::map<DWORD, double> perProcess;
+	std::map<DWORD, std::string> engines;
+	std::map<std::wstring, double> engineBusy;
+	double busy = 0;
+};
+
+void appendUnique(std::string &target, const std::string &value) {
+	if (value.empty()) return;
+	if (target.find(value) != std::string::npos) return;
+	if (!target.empty()) target += ",";
+	target += value;
+}
+
+AdapterUsage usageForAdapter(const LUID &luid,
+                             const std::vector<EngineCounter> &counters) {
+	AdapterUsage result;
+	const auto key = luidKey(luid);
+	std::map<std::wstring, double> perEngine;
+	for (const auto &counter : counters) {
+		if (counter.luid != key) continue;
+		result.perProcess[counter.pid] += counter.percent;
+		perEngine[counter.engine] += counter.percent;
+		appendUnique(result.engines[counter.pid], utf8(counter.engine));
+	}
+	for (auto &[pid, usage] : result.perProcess) {
+		(void)pid;
+		usage = gtop::fmt::clampPercent(usage);
+	}
+	for (const auto &[engine, usage] : perEngine) {
+		const double value = gtop::fmt::clampPercent(usage);
+		result.engineBusy[engine] = value;
+		result.busy = std::max(result.busy, value);
+	}
+	return result;
+}
+
+std::string engineLabel(const std::string &engine) {
+	if (engine == "Security_" || engine == "Security") return "Security";
+	if (engine == "LegacyOverlay") return "Overlay";
+	if (engine == "VideoDecode") return "Decode";
+	if (engine == "VideoEncode") return "Encode";
+	if (engine == "VideoProcessing") return "Video";
+	return engine;
+}
+
+int enginePriority(const std::string &engine) {
+	if (engine == "3D") return 0;
+	if (engine == "Compute") return 1;
+	if (engine == "Copy") return 2;
+	if (engine == "Decode") return 3;
+	if (engine == "Encode") return 4;
+	if (engine == "Video") return 5;
+	if (engine == "Security") return 6;
+	if (engine == "Overlay") return 7;
+	return 8;
+}
+
+const gtop::win::NvmlDevice *matchNvml(
+	const std::vector<gtop::win::NvmlDevice> &devices,
+                                const std::string &adapterName, size_t ordinal) {
+	auto lowered = [](std::string value) {
+		std::transform(value.begin(), value.end(), value.begin(),
+		               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		return value;
+	};
+	const std::string wanted = lowered(adapterName);
+	for (const auto &device : devices) {
+		const std::string candidate = lowered(device.name);
+		if (candidate.empty()) continue;
+		if (wanted.find(candidate) != std::string::npos ||
+		    candidate.find(wanted) != std::string::npos)
+			return &device;
+	}
+	return ordinal < devices.size() ? &devices[ordinal] : nullptr;
+}
+
+class WindowsProvider final : public gtop::GpuProvider {
+public:
+	gtop::Sample sample() override {
+		gtop::Sample sample;
+		sample.platform = "Windows";
+		const PdhReading reading = pdh_.read();
+		const auto &counters = reading.engines;
+		const auto names = processNames();
+		const auto nvmlDevices = gtop::win::queryNvml();
+		const auto levelZeroReadings = levelZero_.read();
+		size_t nvidiaOrdinal = 0;
+		size_t intelOrdinal = 0;
+
+		IDXGIFactory1 *factory = nullptr;
+		const HRESULT result =
+			CreateDXGIFactory1(__uuidof(IDXGIFactory1),
+			                   reinterpret_cast<void **>(&factory));
+		if (FAILED(result) || !factory) {
+			sample.messages.push_back(gtop::i18n::tr(gtop::i18n::Text::MessageDxgiFailed));
+			return sample;
+		}
+
+		UINT index = 0;
+		IDXGIAdapter1 *adapter = nullptr;
+		while (factory->EnumAdapters1(index++, &adapter) != DXGI_ERROR_NOT_FOUND) {
+			if (!adapter) continue;
+			DXGI_ADAPTER_DESC1 description{};
+			adapter->GetDesc1(&description);
+			if (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
+				adapter->Release();
+				continue;
+			}
+
+			gtop::GpuInfo info;
+			info.name = utf8(description.Description);
+			info.vendor = vendorName(description.VendorId);
+			info.driver = "DXGI";
+			{
+				std::ostringstream pci;
+				pci << std::hex << std::setw(4) << std::setfill('0')
+				    << description.VendorId << ":" << std::setw(4) << description.DeviceId;
+				info.pci = pci.str();
+			}
+			info.technology = "DirectX 12 / DXGI";
+			info.processSource = gtop::i18n::tr(
+				counters.empty() ? gtop::i18n::Text::SourcePdhPending
+				                 : gtop::i18n::Text::SourcePdh);
+
+			const auto usage = usageForAdapter(description.AdapterLuid, counters);
+			const bool haveEngineData = !counters.empty();
+			info.metrics.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelGpu),
+			     haveEngineData ? gtop::fmt::percent(usage.busy) : "N/A",
+			     haveEngineData ? usage.busy : -1.0});
+
+			const std::wstring adapterKey = luidKey(description.AdapterLuid);
+			const auto processMemory = reading.processMemoryMiB.find(adapterKey);
+			const auto dedicated = reading.memoryMiB.find(adapterKey);
+			const auto shared = reading.sharedMemoryMiB.find(adapterKey);
+			const double dedicatedTotal = description.DedicatedVideoMemory / 1048576.0;
+			const double sharedTotal = description.SharedSystemMemory / 1048576.0;
+			const double dedicatedUsed =
+				dedicated == reading.memoryMiB.end() ? -1 : dedicated->second;
+			const double sharedUsed =
+				shared == reading.sharedMemoryMiB.end() ? -1 : shared->second;
+
+			struct MemoryRow {
+				bool dedicated;
+				double used;
+				double total;
+			};
+			std::vector<MemoryRow> memories;
+			if (dedicatedUsed >= 0 && dedicatedTotal > 0)
+				memories.push_back({true, dedicatedUsed, dedicatedTotal});
+			if (sharedUsed >= 0 && sharedTotal > 0)
+				memories.push_back({false, sharedUsed, sharedTotal});
+			// O maior consumo vem primeiro e recebe o medidor colorido.
+			std::stable_sort(memories.begin(), memories.end(),
+			                 [](const MemoryRow &left, const MemoryRow &right) {
+				                 return left.used > right.used;
+			                 });
+			bool firstMemory = true;
+			for (const auto &memory : memories) {
+				info.metrics.push_back(
+					{gtop::i18n::tr(memory.dedicated ? gtop::i18n::Text::LabelVram
+					                                : gtop::i18n::Text::LabelShared),
+					 gtop::fmt::ratio(memory.used, memory.total),
+					 gtop::fmt::clampPercent(memory.used * 100.0 / memory.total),
+					 !firstMemory});
+				firstMemory = false;
+			}
+			if (memories.empty()) {
+				if (dedicatedTotal > 0)
+					info.metrics.push_back(
+						{gtop::i18n::tr(gtop::i18n::Text::LabelDedicated),
+					     gtop::fmt::mib(dedicatedTotal)});
+				if (sharedTotal > 0)
+					info.metrics.push_back(
+						{gtop::i18n::tr(gtop::i18n::Text::LabelSharedMax),
+					     gtop::fmt::mib(sharedTotal)});
+			}
+
+			if (description.VendorId == 0x10de) {
+				const auto *nvml = matchNvml(nvmlDevices, info.name, nvidiaOrdinal++);
+				if (nvml) {
+					if (nvml->encoderUtilization >= 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelEncoder),
+						     gtop::fmt::percent(nvml->encoderUtilization),
+						     nvml->encoderUtilization});
+					if (nvml->decoderUtilization >= 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelDecoder),
+						     gtop::fmt::percent(nvml->decoderUtilization),
+						     nvml->decoderUtilization});
+					if (!haveEngineData && nvml->gpuUtilization >= 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelGpuNvml),
+						     gtop::fmt::percent(nvml->gpuUtilization),
+						     nvml->gpuUtilization});
+					if (nvml->temperatureC > 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelTemp),
+						     gtop::fmt::celsius(nvml->temperatureC)});
+					if (nvml->powerW >= 0) {
+						std::string power = gtop::fmt::watts(nvml->powerW);
+						if (nvml->powerLimitW > 0)
+							power += "/" + gtop::fmt::watts(nvml->powerLimitW);
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelPower), power});
+					}
+					if (nvml->graphicsClockMHz > 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelClock),
+						     gtop::fmt::mhz(nvml->graphicsClockMHz)});
+					if (nvml->memoryClockMHz > 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelMemClock),
+						     gtop::fmt::mhz(nvml->memoryClockMHz)});
+					if (nvml->memoryUtilization >= 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelMemBus),
+						     gtop::fmt::percent(nvml->memoryUtilization),
+						     nvml->memoryUtilization});
+					if (memories.empty() && nvml->memoryTotalMiB > 0 &&
+					    nvml->memoryUsedMiB >= 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelVram),
+						     gtop::fmt::ratio(nvml->memoryUsedMiB,
+						                      nvml->memoryTotalMiB),
+						     gtop::fmt::clampPercent(nvml->memoryUsedMiB * 100.0 /
+						                             nvml->memoryTotalMiB)});
+					if (nvml->fanPercent >= 0)
+						info.metrics.push_back(
+							{gtop::i18n::tr(gtop::i18n::Text::LabelFan),
+						     gtop::fmt::fixed(nvml->fanPercent, 0) + "%"});
+					if (nvml->pcieGeneration > 0 && nvml->pcieWidth > 0)
+						info.metrics.push_back(
+							{"PCIe", "Gen" + std::to_string(nvml->pcieGeneration) +
+							             " x" + std::to_string(nvml->pcieWidth)});
+				}
+			}
+
+			if (description.VendorId == 0x8086) {
+				const gtop::win::LevelZeroReading *reading =
+					intelOrdinal < levelZeroReadings.size() ? &levelZeroReadings[intelOrdinal]
+					                                       : nullptr;
+				++intelOrdinal;
+				if (reading) {
+					info.metrics.push_back(
+						{gtop::i18n::tr(gtop::i18n::Text::LabelClock),
+					     reading->clockMHz > 0 ? gtop::fmt::mhz(reading->clockMHz)
+					                           : "N/A"});
+					info.metrics.push_back(
+						{gtop::i18n::tr(gtop::i18n::Text::LabelTemp),
+					     reading->temperatureC > 0
+					         ? gtop::fmt::celsius(reading->temperatureC)
+					         : "N/A"});
+					info.metrics.push_back(
+						{gtop::i18n::tr(gtop::i18n::Text::LabelPower),
+					     reading->powerW >= 0 ? gtop::fmt::watts(reading->powerW)
+					                          : "N/A"});
+				}
+				if (!reading || (reading->clockMHz <= 0 && reading->temperatureC <= 0 &&
+				                 reading->powerW < 0))
+					info.notes.push_back(
+						gtop::i18n::tr(gtop::i18n::Text::NoteIntelTelemetryUnavailable));
+			}
+
+			info.metrics.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelProcesses),
+			     std::to_string(usage.perProcess.size())});
+
+			std::vector<std::pair<std::string, double>> engineRows;
+			for (const auto &[engine, busy] : usage.engineBusy) {
+				const std::string label = engineLabel(utf8(engine));
+				const bool media = label == "Decode" || label == "Encode";
+				if (busy < 0.05 && !media && label != "3D") continue;
+				engineRows.emplace_back(label, busy);
+			}
+			std::sort(engineRows.begin(), engineRows.end(),
+			          [](const auto &left, const auto &right) {
+				          const int leftPriority = enginePriority(left.first);
+				          const int rightPriority = enginePriority(right.first);
+				          if (leftPriority != rightPriority)
+					          return leftPriority < rightPriority;
+				          return left.second > right.second;
+			          });
+			if (!engineRows.empty()) {
+				gtop::Table table;
+				table.title = gtop::i18n::tr(gtop::i18n::Text::Engines);
+				table.headers = {gtop::i18n::tr(gtop::i18n::Text::Engine),
+				                 gtop::i18n::tr(gtop::i18n::Text::Busy),
+				                 gtop::i18n::tr(gtop::i18n::Text::Engine),
+				                 gtop::i18n::tr(gtop::i18n::Text::Busy)};
+				for (size_t i = 0; i < engineRows.size(); i += 2) {
+					std::vector<std::string> row = {
+						engineRows[i].first, gtop::fmt::percent(engineRows[i].second)};
+					if (i + 1 < engineRows.size()) {
+						row.push_back(engineRows[i + 1].first);
+						row.push_back(gtop::fmt::percent(engineRows[i + 1].second));
+					} else {
+						row.push_back("");
+						row.push_back("");
+					}
+					table.rows.push_back(std::move(row));
+				}
+				info.tables.push_back(std::move(table));
+			}
+
+			std::vector<std::pair<DWORD, double>> sorted(usage.perProcess.begin(),
+			                                            usage.perProcess.end());
+			std::sort(sorted.begin(), sorted.end(),
+			          [](const auto &left, const auto &right) {
+				          return left.second > right.second;
+			          });
+			// Evita uma tabela dominada por clientes ociosos.
+			std::vector<std::pair<DWORD, double>> visible;
+			for (const auto &entry : sorted)
+				if (entry.second >= 0.05) visible.push_back(entry);
+			if (visible.empty())
+				visible.assign(sorted.begin(),
+				               sorted.begin() + std::min<size_t>(8, sorted.size()));
+
+			size_t rank = 0;
+			const DWORD self = GetCurrentProcessId();
+			for (const auto &[pid, percent] : visible) {
+				if (pid == self) continue;
+				gtop::ProcessRow row;
+				row.pid = std::to_string(pid);
+				const auto name = names.find(pid);
+				row.name = name == names.end() ? "?" : utf8(name->second);
+				row.gpu = gtop::fmt::percent(percent);
+				row.usage = percent;
+				const auto engines = usage.engines.find(pid);
+				row.engines = engines == usage.engines.end() ? "N/A" : engines->second;
+				if (rank < 16) {
+					HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION |
+					                                 PROCESS_VM_READ,
+					                             FALSE, pid);
+					if (process) {
+						row.api = apiModules(process);
+						CloseHandle(process);
+					}
+				}
+				if (row.api.empty()) row.api = "N/A";
+				const auto adapterProcesses =
+					processMemory == reading.processMemoryMiB.end()
+						? nullptr
+						: &processMemory->second;
+				const auto memoryUsed =
+					adapterProcesses ? adapterProcesses->find(pid)
+					                 : decltype(adapterProcesses->find(pid)){};
+				row.memory = adapterProcesses && memoryUsed != adapterProcesses->end()
+				                 ? gtop::fmt::mib(memoryUsed->second)
+				                 : "N/A";
+				info.processes.push_back(std::move(row));
+				++rank;
+			}
+
+			sample.gpus.push_back(std::move(info));
+			adapter->Release();
+		}
+		factory->Release();
+		if (sample.gpus.empty())
+			sample.messages.push_back(gtop::i18n::tr(gtop::i18n::Text::MessageNoDxgi));
+		return sample;
+	}
+
+private:
+	GpuPdhQuery pdh_;
+	gtop::win::LevelZeroQuery levelZero_;
+};
+
+} // namespace
+
+std::unique_ptr<gtop::GpuProvider> gtop::createPlatformProvider() {
+	return std::make_unique<WindowsProvider>();
+}

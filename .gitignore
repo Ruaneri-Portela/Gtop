@@ -2,3 +2,8 @@
 /.cache
 /.vscode
 /build
+/.opencode
+*.exe
+*.obj
+*.pdb
+*.ilk
