@@ -4,6 +4,7 @@
 #include "tui/theme.hpp"
 
 #include <chrono>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -70,6 +71,25 @@ int main() {
 	fs::create_directories(proc / "1235/fd");
 	fs::create_symlink("/dev/dri/card7", proc / "1235/fd/3");
 
+	const auto amd = sys / "devices/pci0000:00/0000:01:00.0";
+	fs::create_directories(amd);
+	fs::create_directories(sys / "class/drm/card9");
+	fs::create_directories(sys / "bus/pci/drivers/amdgpu");
+	fs::create_directory_symlink(amd, sys / "class/drm/card9/device");
+	fs::create_directory_symlink(sys / "bus/pci/drivers/amdgpu", amd / "driver");
+	write(amd / "vendor", "0x1002\n");
+	write(amd / "device", "0x164e\n");
+	write(amd / "pp_dpm_sclk", "0: 400Mhz\n1: 1600Mhz *\n2: 2200Mhz\n");
+	write(amd / "pp_dpm_mclk", "0: 100Mhz\n1: 900Mhz *\n");
+	write(amd / "gpu_busy_percent", "37\n");
+	write(amd / "mem_busy_percent", "19\n");
+	write(amd / "mem_info_vram_total", "4294967296\n");
+	write(amd / "mem_info_vram_used", "1073741824\n");
+	write(amd / "hwmon/hwmon1/temp1_input", "45000\n");
+	write(amd / "hwmon/hwmon1/temp2_label", "junction\n");
+	write(amd / "hwmon/hwmon1/temp2_input", "68000\n");
+	write(amd / "hwmon/hwmon1/power1_average", "12000000\n");
+
 	setenv("GTOP_SYSFS_ROOT", sys.string().c_str(), 1);
 	setenv("GTOP_PROC_ROOT", proc.string().c_str(), 1);
 	setenv("GTOP_DISABLE_NVIDIA_SMI", "1", 1);
@@ -114,6 +134,16 @@ int main() {
 	require(output.find("fixture-jetson") != std::string::npos,
 	        "Jetson tegra DRM fdinfo process should be associated with its GPU");
 
+	const auto foundAmd = std::find_if(second.gpus.begin(), second.gpus.end(),
+		[](const gtop::GpuInfo &gpu) { return gpu.vendor == "AMD"; });
+	require(foundAmd != second.gpus.end(), "AMD adapter discovered");
+	auto hasValue = [&](const std::string &value) {
+		for (const auto &m : foundAmd->metrics) if (m.value == value) return true;
+		return false;
+	};
+	require(hasValue("1600 MHz") && hasValue("2200 MHz") && hasValue("900 MHz"), "AMD clock state and maximum");
+	require(hasValue("68 C") && hasValue("12.00 W"), "AMD hotspot and power");
+	require(hasValue("1.0/4.0 GiB") && hasValue("19.0%"), "AMD memory and memory activity");
 	std::cout << "PASS: V3D discovery, queue utilization, fdinfo process/API, and Jetson devfreq fixture\n";
 	fs::remove_all(root);
 	return 0;

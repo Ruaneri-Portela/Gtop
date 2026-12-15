@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include "filesystem.hpp"
@@ -53,7 +54,8 @@ std::string read(const fs::path &p) {
 
 double number(const std::string &value) {
 	try {
-		return value.empty() ? -1.0 : std::stod(value);
+		const double result = value.empty() ? -1.0 : std::stod(value);
+		return std::isfinite(result) ? result : -1.0;
 	} catch (...) {
 		return -1.0;
 	}
@@ -80,6 +82,8 @@ struct HwmonValues {
 	std::string powerCap;    // microwatts
 	std::string energy;      // microjoules
 	std::string fan;         // RPM
+	std::string hotspot, memoryTemp, gfxClock, memClock, voltage, pwm, pwmMax;
+	std::string energySource;
 };
 
 HwmonValues hwmonValues(const fs::path &device) {
@@ -95,8 +99,24 @@ HwmonValues hwmonValues(const fs::path &device) {
 		take(values.power, "power1_average");
 		if (values.power.empty()) take(values.power, "power1_input");
 		take(values.powerCap, "power1_cap");
-		take(values.energy, "energy1_input");
+		if (values.energy.empty()) {
+			take(values.energy, "energy1_input");
+			if (!values.energy.empty()) values.energySource = it->path().string();
+		}
 		take(values.fan, "fan1_input");
+		take(values.gfxClock, "freq1_input");
+		take(values.memClock, "freq2_input");
+		take(values.voltage, "in0_input");
+		take(values.pwm, "pwm1");
+		take(values.pwmMax, "pwm1_max");
+		for (int n = 1; n <= 8; ++n) {
+			const auto stem = "temp" + std::to_string(n);
+			const auto label = read(it->path() / (stem + "_label"));
+			const auto temp = read(it->path() / (stem + "_input"));
+			if (label == "junction" || label == "hotspot") values.hotspot = temp;
+			if (label == "mem" || label == "memory") values.memoryTemp = temp;
+			if (label == "edge") values.temperature = temp;
+		}
 	}
 	return values;
 }
@@ -108,7 +128,8 @@ double averagePower(const GpuDevice &gpu, const HwmonValues &values) {
 	if (energy < 0) return -1;
 	static std::map<std::string, std::pair<double, Clock::time_point>> previous;
 	const auto now = Clock::now();
-	const auto old = previous.find(gpu.pci);
+	const auto key = gpu.pci + ":" + values.energySource;
+	const auto old = previous.find(key);
 	double watts = -1;
 	if (old != previous.end()) {
 		const double seconds =
@@ -116,7 +137,7 @@ double averagePower(const GpuDevice &gpu, const HwmonValues &values) {
 		if (seconds > 0 && energy >= old->second.first)
 			watts = (energy - old->second.first) / 1e6 / seconds;
 	}
-	previous[gpu.pci] = {energy, now};
+	previous[key] = {energy, now};
 	return watts;
 }
 
@@ -520,44 +541,76 @@ void appendEngineTable(gtop::GpuInfo &info,
 	info.tables.push_back(std::move(table));
 }
 
-std::string gpuFrequency(const GpuDevice &gpu) {
-	if (!gpu.cardPath.empty()) {
-		for (const char *file : {"gt_act_freq_mhz", "gt_cur_freq_mhz"}) {
-			const auto value = read(gpu.cardPath / file);
-			if (!value.empty()) return value + " MHz";
+// AMD DPM reports one frequency per line, with '*' on the active state.
+// Never interpret the level index as MHz or treat a range limit as current.
+double dpmClock(const fs::path &path, bool maximum) {
+	std::ifstream input(path);
+	std::string line;
+	double result = -1;
+	while (std::getline(input, line)) {
+		const auto colon = line.find(':');
+		if (colon == std::string::npos || (!maximum && line.find('*') == std::string::npos)) continue;
+		std::istringstream row(line.substr(colon + 1));
+		double mhz = -1;
+		if (row >> mhz && std::isfinite(mhz) && mhz > 0 && mhz < 100000) {
+			if (!maximum) return mhz;
+			result = std::max(result, mhz);
 		}
-		const auto rps = read(gpu.cardPath / "gt/gt0/rps_cur_freq_mhz");
-		if (!rps.empty()) return rps + " MHz";
 	}
-	if (!gpu.path.empty()) {
-		auto value = read(gpu.path / "gt_cur_freq_mhz");
-		if (!value.empty()) return value + " MHz";
-		value = read(gpu.path / "gt/gt0/rps_cur_freq_mhz");
-		if (!value.empty()) return value + " MHz";
-		// AMD pp_dpm_sclk is multiline; only the starred current state is valid.
-		std::ifstream clocks(gpu.path / "pp_dpm_sclk");
-		std::string state;
-		double sclk = -1;
-		while (std::getline(clocks, state)) {
-			if (state.find('*') != std::string::npos) { sclk = lastNumber(state); break; }
-		}
-		if (sclk > 0) return gtop::fmt::mhz(sclk);
-	}
-	return {};
+	return result;
 }
-
+double intelClock(const GpuDevice &gpu, bool maximum) {
+	if (gpu.vendor != "Intel") return -1;
+	double result = -1;
+	for (const auto &root : {gpu.cardPath, gpu.path}) {
+		if (root.empty()) continue;
+		for (const char *name : (maximum ?
+			std::vector<const char *>{"gt_max_freq_mhz", "gt/gt0/rps_max_freq_mhz"} :
+			std::vector<const char *>{"gt_act_freq_mhz", "gt_cur_freq_mhz", "gt/gt0/rps_act_freq_mhz", "gt/gt0/rps_cur_freq_mhz"})) {
+			const double v = number(read(root / name));
+			if (v >= 0) { result = std::max(result, v); break; }
+		}
+		// xe exposes per-GT actual frequency and configured upper bound.
+		std::error_code ec;
+		for (fs::directory_iterator tile(root, ec), end; tile != end; tile.increment(ec)) {
+			if (tile->path().filename().string().rfind("tile", 0) != 0) continue;
+			std::error_code inner;
+			for (fs::directory_iterator gt(tile->path(), inner); gt != end; gt.increment(inner)) {
+				if (gt->path().filename().string().rfind("gt", 0) != 0) continue;
+				const double v = number(read(gt->path() / "freq0" / (maximum ? "max_freq" : "act_freq")));
+				if (v >= 0) result = std::max(result, v);
+			}
+		}
+	}
+	return result;
+}
+double legacyClock(const GpuDevice &gpu, const std::string &label) {
+	if (gpu.driver != "radeon" || gpu.cardPath.empty()) return -1;
+	const auto card = gpu.cardPath.filename().string();
+	if (card.rfind("card", 0) != 0) return -1;
+	std::ifstream input(sysRoot() / "kernel/debug/dri" / card.substr(4) / "radeon_pm_info");
+	std::string line;
+	while (std::getline(input, line)) {
+		if (line.rfind(label, 0) != 0) continue;
+		std::istringstream row(line.substr(label.size()));
+		double value; std::string unit;
+		if (row >> value >> unit && unit == "kHz" && value > 0) return value / 1000.0;
+	}
+	return -1;
+}
+std::string gpuFrequency(const GpuDevice &gpu, const HwmonValues &hwmon) {
+	double mhz = intelClock(gpu, false);
+	if (gpu.vendor == "AMD") {
+		mhz = number(hwmon.gfxClock) / 1e6;
+		if (mhz <= 0) mhz = dpmClock(gpu.path / "pp_dpm_sclk", false);
+		if (mhz <= 0) mhz = legacyClock(gpu, "current engine clock:");
+	}
+	return mhz > 0 ? gtop::fmt::mhz(mhz) : "";
+}
 std::string gpuMaxFrequency(const GpuDevice &gpu) {
-	if (!gpu.cardPath.empty()) {
-		const auto value = read(gpu.cardPath / "gt_max_freq_mhz");
-		if (!value.empty()) return value + " MHz";
-		const auto rps = read(gpu.cardPath / "gt/gt0/rps_max_freq_mhz");
-		if (!rps.empty()) return rps + " MHz";
-	}
-	if (!gpu.path.empty()) {
-		const auto value = read(gpu.path / "gt_max_freq_mhz");
-		if (!value.empty()) return value + " MHz";
-	}
-	return {};
+	double mhz = intelClock(gpu, true);
+	if (gpu.vendor == "AMD") mhz = dpmClock(gpu.path / "pp_dpm_sclk", true);
+	return mhz > 0 ? gtop::fmt::mhz(mhz) : "";
 }
 
 std::string displayName(const GpuDevice &gpu) {
@@ -616,12 +669,13 @@ public:
 						{gtop::i18n::tr(gtop::i18n::Text::LabelGpu),
 					     gtop::fmt::percent(busyValue), busyValue});
 
-				const std::string frequency = gpuFrequency(gpu);
+				const HwmonValues hwmon = hwmonValues(gpu.path);
+				const std::string frequency = gpuFrequency(gpu, hwmon);
 				if (!frequency.empty())
 					info.metrics.push_back(
 						{gtop::i18n::tr(gtop::i18n::Text::LabelFrequency), frequency});
 				const std::string maxFrequency = gpuMaxFrequency(gpu);
-				if (!maxFrequency.empty() && maxFrequency != frequency)
+				if (!maxFrequency.empty())
 					info.metrics.push_back(
 						{gtop::i18n::tr(gtop::i18n::Text::LabelMaxClock), maxFrequency});
 
@@ -637,6 +691,8 @@ public:
 					const double total = number(read(gpu.path / totalFile)) / 1048576.0;
 					if (used >= 0 && total > 0)
 						memories.push_back({dedicated, used, total});
+					else if (total > 0)
+						info.metrics.push_back({gtop::i18n::tr(dedicated ? gtop::i18n::Text::LabelDedicated : gtop::i18n::Text::LabelSharedMax), gtop::fmt::mib(total)});
 				};
 				addMemory("mem_info_vram_used", "mem_info_vram_total", true);
 				addMemory("mem_info_gtt_used", "mem_info_gtt_total", false);
@@ -656,7 +712,22 @@ public:
 					firstMemory = false;
 				}
 
-				const HwmonValues hwmon = hwmonValues(gpu.path);
+				if (gpu.vendor == "AMD") {
+					double memClock = number(hwmon.memClock) / 1e6;
+					if (memClock <= 0) memClock = dpmClock(gpu.path / "pp_dpm_mclk", false);
+					if (memClock <= 0) memClock = legacyClock(gpu, "current memory clock:");
+					if (memClock > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), gtop::fmt::mhz(memClock)});
+					const double maxMem = dpmClock(gpu.path / "pp_dpm_mclk", true);
+					if (maxMem > 0) info.metrics.push_back({"Max mem clock", gtop::fmt::mhz(maxMem)});
+					const double memBusy = number(read(gpu.path / "mem_busy_percent"));
+					if (memBusy >= 0 && memBusy <= 100) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemBus), gtop::fmt::percent(memBusy), memBusy});
+					const double hotspot = number(hwmon.hotspot) / 1000.0;
+					const double memTemp = number(hwmon.memoryTemp) / 1000.0;
+					if (hotspot > 0) info.metrics.push_back({"Hotspot", gtop::fmt::celsius(hotspot)});
+					if (memTemp > 0) info.metrics.push_back({"Memory temp", gtop::fmt::celsius(memTemp)});
+					const double voltage = number(hwmon.voltage) / 1000.0;
+					if (voltage > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelVoltage), gtop::fmt::fixed(voltage, 3) + " V"});
+				}
 				const double temperature = number(hwmon.temperature) / 1000.0;
 				if (temperature > 0) {
 					info.metrics.push_back(
@@ -679,6 +750,9 @@ public:
 							 gtop::fmt::watts(power)});
 				}
 				const double fan = number(hwmon.fan);
+				const double pwm = number(hwmon.pwm), pwmMax = number(hwmon.pwmMax);
+				if (gpu.vendor == "AMD" && pwm >= 0 && pwmMax > 0 && pwm <= pwmMax)
+					info.metrics.push_back({"Fan duty", gtop::fmt::percent(pwm * 100 / pwmMax), pwm * 100 / pwmMax});
 				if (fan >= 0)
 					info.metrics.push_back(
 						{gtop::i18n::tr(gtop::i18n::Text::LabelFan),

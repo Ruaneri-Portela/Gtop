@@ -5,6 +5,7 @@
 #include "filesystem.hpp"
 
 #include <fstream>
+#include <algorithm>
 #include <string>
 
 namespace {
@@ -49,7 +50,7 @@ void intelMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
 		frequencyUnit = "driver units";
 	}
 	const double busyValue = gtop::fmt::parsePercent(busy);
-	if (busyValue >= 0)
+	if (busyValue >= 0 && std::none_of(metrics.begin(), metrics.end(), [](const gtop::Metric &m) { return m.label == gtop::i18n::tr(gtop::i18n::Text::LabelGpu); }))
 		metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelGtBusy),
 		                   gtop::fmt::percent(busyValue), busyValue});
 	const auto has = [&](gtop::i18n::Text id) {
@@ -58,7 +59,7 @@ void intelMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
 			if (metric.label == label) return true;
 		return false;
 	};
-	if (!frequency.empty() && !has(gtop::i18n::Text::LabelFrequency))
+	if (!frequency.empty() && frequencyUnit == "MHz" && !has(gtop::i18n::Text::LabelFrequency))
 		metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelFrequency),
 		                   frequency + " " + frequencyUnit});
 	const double temp = temperature(gpu.path);
