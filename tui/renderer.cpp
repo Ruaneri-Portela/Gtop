@@ -554,7 +554,8 @@ std::vector<std::string> Renderer::gpuPanel(const GpuInfo &gpu, size_t index,
 	left += " ";
 	std::string right;
 	const auto history = history_.find(historyKey(gpu));
-	if (history != history_.end() && !history->second.empty()) {
+	if (history != history_.end() && !history->second.empty() &&
+	    history->second.back() >= 0) {
 		const std::vector<double> values(history->second.begin(), history->second.end());
 		const int sparkWidth = std::max(
 			1, std::min(std::clamp(inner / 4, 6, 16), static_cast<int>(values.size())));

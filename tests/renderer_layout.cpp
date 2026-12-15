@@ -142,7 +142,10 @@ int main() {
 		renderer.observe(memoryOnly);
 		const auto frame = renderer.render(memoryOnly, {});
 		require(frame.find("99.0%") == std::string::npos, "VRAM not GPU history");
-		require(frame.find("N/A") != std::string::npos, "unavailable GPU history");
+		require(frame.find("\xC2\xB7 N/A") == std::string::npos,
+		        "unavailable GPU history should not draw a sparkline");
+		require(frame.find("VRAM") != std::string::npos,
+		        "VRAM metric should still be displayed");
 	}
 	std::cout << "PASS: responsive renderer layout\n";
 	return 0;
