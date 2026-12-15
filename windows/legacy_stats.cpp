@@ -1,9 +1,8 @@
 #define NOMINMAX
 #include "legacy_stats.hpp"
 #include <algorithm>
-#if __has_include(<d3dkmthk.h>)
+#ifdef GTOP_HAS_D3DKMT
 #include <d3dkmthk.h>
-#define GTOP_HAS_D3DKMT 1
 #endif
 
 namespace gtop::win {
@@ -55,6 +54,41 @@ LegacyReading LegacyStats::sample(LUID luid, const std::wstring &key) {
         if (complete && hasLocal) out.dedicatedMiB = local;
         if (complete && hasAperture) out.apertureMiB = aperture;
     }
+#ifdef GTOP_HAS_D3DKMT_PERFDATA
+    // WDDM 2.4+ performance data: supplement vendor APIs, never assume
+    // that a legacy driver implements these newer queries.
+    using Open = NTSTATUS (APIENTRY *)(D3DKMT_OPENADAPTERFROMLUID *);
+    using Close = NTSTATUS (APIENTRY *)(const D3DKMT_CLOSEADAPTER *);
+    using Info = NTSTATUS (APIENTRY *)(const D3DKMT_QUERYADAPTERINFO *);
+    const auto gdi = GetModuleHandleW(L"gdi32.dll");
+    static const auto openAdapter = reinterpret_cast<Open>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid"));
+    static const auto closeAdapter = reinterpret_cast<Close>(GetProcAddress(gdi, "D3DKMTCloseAdapter"));
+    static const auto adapterInfo = reinterpret_cast<Info>(GetProcAddress(gdi, "D3DKMTQueryAdapterInfo"));
+    D3DKMT_OPENADAPTERFROMLUID opened{}; opened.AdapterLuid = luid;
+    if (openAdapter && closeAdapter && adapterInfo && openAdapter(&opened) >= 0) {
+        D3DKMT_QUERYADAPTERINFO info{};
+        info.hAdapter = opened.hAdapter;
+        D3DKMT_ADAPTER_PERFDATA perf{};
+        info.Type = KMTQAITYPE_ADAPTERPERFDATA;
+        info.pPrivateDriverData = &perf;
+        info.PrivateDriverDataSize = sizeof(perf);
+        if (adapterInfo(&info) >= 0) {
+            if (perf.Temperature > 0 && perf.Temperature <= 1500) out.temperature = perf.Temperature / 10.0;
+            if (perf.FanRPM > 0 && perf.FanRPM < 30000) out.fanRpm = perf.FanRPM;
+            if (perf.MemoryFrequency > 0) out.memoryClock = perf.MemoryFrequency / 1e6;
+            if (perf.MaxMemoryFrequency > 0) out.maxMemoryClock = perf.MaxMemoryFrequency / 1e6;
+        }
+        if (nodes <= 128) for (unsigned i = 0; i < nodes; ++i) {
+            D3DKMT_NODE_PERFDATA data{}; data.NodeOrdinal = i;
+            info.Type = KMTQAITYPE_NODEPERFDATA;
+            info.pPrivateDriverData = &data; info.PrivateDriverDataSize = sizeof(data);
+            if (adapterInfo(&info) >= 0 && (data.Frequency > 0 || data.MaxFrequency > 0))
+                out.nodeClocks[i] = {data.Frequency / 1e6, data.MaxFrequency / 1e6};
+        }
+        D3DKMT_CLOSEADAPTER closed{}; closed.hAdapter = opened.hAdapter;
+        closeAdapter(&closed);
+    }
+#endif
 #else
     (void)luid; (void)key;
 #endif

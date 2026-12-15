@@ -41,7 +41,10 @@ compartilhada são contadores distintos. HD 3000 não usa Level Zero. Em Linux, 
 quando o kernel disponibiliza o evento e permite acesso; o pico dos engines
 é apresentado como atividade global aproximada. No Windows, quando o header
 D3DKMT do SDK/WDK está disponível na compilação, as estatísticas WDDM de
-nós e segmentos complementam PDH; memória residente de aperture não é VRAM. NVML no Windows diferencia clocks atuais e
+nós e segmentos complementam PDH; memória residente de aperture não é VRAM.
+Com SDK e driver WDDM 2.4+ compatíveis, também consulta temperatura, RPM,
+frequências da memória e clocks por nó quando as APIs do fabricante não os fornecem.
+As sondagens de compilação desativam apenas os caminhos indisponíveis. NVML no Windows diferencia clocks atuais e
 máximos e pode completar VRAM mesmo quando PDH informa apenas memória
 compartilhada. No macOS Intel, os campos de VRAM, clocks e sensores do
 IOAccelerator são condicionais ao driver; no Apple Silicon a RAM do sistema

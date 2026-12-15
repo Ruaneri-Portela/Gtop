@@ -221,6 +221,7 @@ public:
 					info.metrics.push_back({"GART aperture", gtop::fmt::ratio(stats.gartUsed / kMiB, stats.gartSize / kMiB), gtop::fmt::clampPercent(100.0 * stats.gartUsed / stats.gartSize)});
 				}
 				if (intelGpu && stats.sysMemUsed >= 0) info.metrics.push_back({"GPU system memory", gtop::fmt::mib(stats.sysMemUsed / kMiB)});
+				else if (intelGpu && stats.in_use_system_memory >= 0) info.metrics.push_back({"GPU system memory", gtop::fmt::mib(stats.in_use_system_memory / kMiB)});
 				if (stats.vramUsed >= 0 && stats.vramFree >= 0) {
 					const double used = stats.vramUsed / kMiB;
 					const double total = used + stats.vramFree / kMiB;

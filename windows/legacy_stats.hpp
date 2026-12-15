@@ -8,6 +8,8 @@ namespace gtop::win {
 struct LegacyReading {
     double busy = -1, dedicatedMiB = -1, apertureMiB = -1;
     std::map<unsigned, double> engines;
+    double temperature = -1, fanRpm = -1, memoryClock = -1, maxMemoryClock = -1;
+    std::map<unsigned, std::pair<double,double>> nodeClocks;
 };
 class LegacyStats {
 public:

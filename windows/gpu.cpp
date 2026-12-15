@@ -473,7 +473,7 @@ public:
 				    << description.VendorId << ":" << std::setw(4) << description.DeviceId;
 				info.pci = pci.str();
 			}
-			info.technology = "DirectX 12 / DXGI";
+			info.technology = "DirectX / DXGI";
 			info.processSource = gtop::i18n::tr(
 				counters.empty() ? gtop::i18n::Text::SourcePdhPending
 				                 : gtop::i18n::Text::SourcePdh);
@@ -760,6 +760,28 @@ public:
 				++rank;
 			}
 
+			// Native vendor readings take precedence over generic WDDM data.
+			const auto hasMetric = [&](const std::string &label) {
+				return std::any_of(info.metrics.begin(), info.metrics.end(), [&](const gtop::Metric &m) {
+					return m.label == label && m.value != "N/A";
+				});
+			};
+			const auto fallback = [&](const std::string &label, double value, auto format) {
+				if (value <= 0 || hasMetric(label)) return;
+				const auto existing = std::find_if(info.metrics.begin(), info.metrics.end(), [&](const gtop::Metric &m) { return m.label == label; });
+				if (existing != info.metrics.end()) existing->value = format(value);
+				else info.metrics.push_back({label, format(value)});
+			};
+			fallback(gtop::i18n::tr(gtop::i18n::Text::LabelTemp), legacy.temperature, [](double v){return gtop::fmt::celsius(v);});
+			fallback(gtop::i18n::tr(gtop::i18n::Text::LabelFan), legacy.fanRpm, [](double v){return gtop::fmt::fixed(v,0) + " RPM";});
+			fallback(gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), legacy.memoryClock, [](double v){return gtop::fmt::mhz(v);});
+			fallback("Max mem clock", legacy.maxMemoryClock, [](double v){return gtop::fmt::mhz(v);});
+			if (!hasMetric(gtop::i18n::tr(gtop::i18n::Text::LabelClock)))
+				for (const auto &entry : legacy.nodeClocks) {
+					const auto current = entry.second.first > 0 ? gtop::fmt::mhz(entry.second.first) : "N/A";
+					const auto maximum = entry.second.second > 0 ? gtop::fmt::mhz(entry.second.second) : "N/A";
+					info.metrics.push_back({"Node " + std::to_string(entry.first) + " clock", current + " / " + maximum});
+				}
 			sample.gpus.push_back(std::move(info));
 			adapter->Release();
 		}
