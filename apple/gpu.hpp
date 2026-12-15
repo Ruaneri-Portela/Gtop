@@ -53,22 +53,24 @@ class GPU {
     struct PerformanceStatistics {
         int64_t device_utilization = -1;
 
-        int64_t alloc_system_memory;
-        int64_t allocated_pb_size;
-        int64_t in_use_system_memory;
-        int64_t in_use_system_memory_driver;
+        int64_t alloc_system_memory = -1;
+        int64_t allocated_pb_size = -1;
+        int64_t in_use_system_memory = -1;
+        int64_t in_use_system_memory_driver = -1;
         int64_t last_recovery_time;
         int64_t recovery_count;
         int64_t renderer_utilization = -1;
         int64_t split_scene_count;
-        int64_t tiled_scene_bytes;
+        int64_t tiled_scene_bytes = -1;
         int64_t tiler_utilization = -1;
 
-        int64_t gpu_frequency;
-        int64_t gpu_voltage;
+        int64_t gpu_frequency = -1;
+        int64_t gpu_voltage = -1;
 
-        int64_t milliwatts;
-        double temp_c;
+        int64_t milliwatts = -1;
+        double temp_c = -1;
+        int64_t vramUsed = -1, vramFree = -1, memoryClockMHz = -1, coreClockMHz = -1;
+        int64_t discreteTemp = -1, fanRpm = -1, boardWatts = -1;
     };
 
   private:

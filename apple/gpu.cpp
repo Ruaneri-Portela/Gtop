@@ -299,7 +299,7 @@ void GPU::lookup_process_percentage() {
 
     prev_gpu_elapsed = actual_gpu_elapsed;
 
-    if (!last_activities.empty() and delta_gpu_internal_time > 0) {
+    if (!last_activities.empty() and delta_gpu_internal_time > 0 && statistics.device_utilization >= 0) {
         double denom = static_cast<double>(delta_gpu_internal_time);
         double maxUtil = static_cast<double>(statistics.device_utilization);
 
@@ -331,9 +331,14 @@ void GPU::lookup_process_percentage() {
 //? data without the need for IOReport, such as memory and simple GPU usage and
 //? process list
 void GPU::lookup(io_object_t io_accelerator) {
+    statistics = PerformanceStatistics{};
     CFDictionaryRef perfStats =
         static_cast<CFDictionaryRef>(IORegistryEntryCreateCFProperty(io_accelerator, CFSTR("PerformanceStatistics"), kCFAllocatorDefault,0));
 
+    if (perfStats && CFGetTypeID(perfStats) != CFDictionaryGetTypeID()) {
+        CFRelease(perfStats);
+        perfStats = nullptr;
+    }
     if (perfStats) {
         CFIndex count = CFDictionaryGetCount(perfStats);
 
@@ -351,6 +356,18 @@ void GPU::lookup(io_object_t io_accelerator) {
             auto value = safe_cfnumber_to_int64(static_cast<CFNumberRef>(values[i]));
             if (value) {
                 map_key_to_performance_statistics(*key, *value);
+                if (*value >= 0) {
+                    if (*key == "vramUsedBytes") statistics.vramUsed = *value;
+                    else if (*key == "vramFreeBytes") statistics.vramFree = *value;
+                    else if (*key == "Core Clock(MHz)") statistics.coreClockMHz = *value;
+                    else if (*key == "Memory Clock(MHz)") statistics.memoryClockMHz = *value;
+                    else if (*key == "Temperature(C)") statistics.discreteTemp = *value;
+                    else if (*key == "Fan Speed(RPM)") statistics.fanRpm = *value;
+                    else if (*key == "Total Power(W)") statistics.boardWatts = *value;
+                    else if ((*key == "GPU Activity(%)" || *key == "GPU Core Utilization") &&
+                             *value <= 100 && statistics.device_utilization < 0)
+                        statistics.device_utilization = *value;
+                }
             }
         }
 
@@ -467,6 +484,7 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
     }
 
     uint64_t n_joule = 0;
+    bool energyAvailable = false;
     //? Temperature accumulation
     double temp_sum = 0.0;
     int64_t temp_count = 0;
@@ -497,8 +515,10 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
         //? GPU Performance States
         if (group == "GPU Stats" and subgroup == "GPU Performance States" and channel_name == "GPUPH") {
             int32_t state_count = IOReport::StateGetCount(channel);
-            int64_t total_time = 0, active_time = 0;
-            int64_t weighted_freq = 0, weighted_volt = 0;
+            int64_t total_time = 0;
+            long double weighted_freq = 0, weighted_volt = 0;
+            int64_t known_active = 0;
+            bool unknown_active = false;
 
             //? For each item listed here, we have the time the chip was in that
             // mode and the position in the table where the chip was in its
@@ -507,6 +527,7 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
                 auto state_name = safe_cfstring_to_std_string(IOReport::StateGetNameForIndex(channel, s)).value_or("");
 
                 int64_t residency_ns = IOReport::StateGetResidency(channel, s);
+                if (residency_ns < 0) continue;
                 total_time += residency_ns;
 
                 if (state_name.empty() or state_name == "OFF" or state_name == "IDLE") {
@@ -533,22 +554,24 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
                 }
 
                 if (freq > 0 and residency_ns > 0) {
-                    weighted_freq += freq * residency_ns;
-                    weighted_volt += volt * residency_ns;
-                    active_time += residency_ns;
+                    weighted_freq += static_cast<long double>(freq) * residency_ns;
+                    weighted_volt += static_cast<long double>(volt) * residency_ns;
+                    known_active += residency_ns;
+                } else if (residency_ns > 0) {
+                    unknown_active = true;
                 }
             }
 
             //? Normalizes over time.
-            if (active_time > 0) {
-                statistics.gpu_frequency = weighted_freq / active_time;
-                statistics.gpu_voltage = weighted_volt / active_time;
+            if (known_active > 0 && !unknown_active) {
+                statistics.gpu_frequency = static_cast<int64_t>(weighted_freq / known_active);
+                statistics.gpu_voltage = static_cast<int64_t>(weighted_volt / known_active);
             }
 
             //? Normalizes over time. It generates more precise data, replacing
             // the data from the simple search in the class.
-            if (total_time > 0) {
-                double usage_percent = (static_cast<double>(active_time) / total_time) * 100.0;
+            if (total_time > 0 && !unknown_active) {
+                double usage_percent = (static_cast<double>(known_active) / total_time) * 100.0;
                 statistics.device_utilization = static_cast<int64_t>(std::clamp(usage_percent, 0.0, 100.0));
             }
         }
@@ -570,16 +593,20 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
 
             int64_t energy_value = IOReport::SimpleGetIntegerValue(channel, 0);
 
-            if (energy_value > 0) {
+            if (energy_value >= 0) {
                 if (const auto factor = gtop::apple::nanoJoulesPerUnit(unit)) {
-                    n_joule += static_cast<uint64_t>(static_cast<double>(energy_value) * *factor);
+                    const long double scaled = static_cast<long double>(energy_value) * *factor;
+                    if (scaled <= static_cast<long double>(INT64_MAX) - n_joule) {
+                        n_joule += static_cast<uint64_t>(scaled);
+                        energyAvailable = true;
+                    }
                 }
             }
         }
     }
 
     //? Compute power in mW (nJ/s == 1e-6 mW)
-    if (const auto watts = gtop::apple::wattsFromEnergy(static_cast<int64_t>(n_joule), "nJ", elapsedSeconds)) {
+    if (energyAvailable) if (const auto watts = gtop::apple::wattsFromEnergy(static_cast<int64_t>(n_joule), "nJ", elapsedSeconds)) {
         statistics.milliwatts = static_cast<int64_t>(*watts * 1000.0);
     }
 

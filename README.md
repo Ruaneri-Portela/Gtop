@@ -28,7 +28,16 @@ não são atribuídos processos ou porcentagens fictícias a esses dispositivos.
 No Windows, ADL é carregada dinamicamente, sem SDK e somente para leitura.
 Sensores são associados por identidade PCI inequívoca; placas idênticas sem
 identificação suficiente mantêm apenas métricas DXGI/PDH.
-Sem driver/contador exposto, métricas ficam indisponíveis. A presença de
+Sem driver/contador exposto, métricas ficam indisponíveis.
+
+Telemetria real: AMD Linux usa hwmon, estados DPM ativos, limites DPM,
+atividade de memória e sensores de junction/memória quando publicados.
+Radeon legado pode usar radeon_pm_info (debugfs somente leitura, se acessível).
+Intel Linux consulta i915 e xe. NVML no Windows diferencia clocks atuais e
+máximos e pode completar VRAM mesmo quando PDH informa apenas memória
+compartilhada. No macOS Intel, os campos de VRAM, clocks e sensores do
+IOAccelerator são condicionais ao driver; no Apple Silicon a RAM do sistema
+não é memória dedicada da GPU. Valores desconhecidos não são tratados como 0. A presença de
 OpenCL não comprova compatibilidade com o EP nem mede atividade de kernels.
 
 ## Recursos

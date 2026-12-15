@@ -565,6 +565,10 @@ public:
 						info.metrics.push_back(
 							{gtop::i18n::tr(gtop::i18n::Text::LabelClock),
 						     gtop::fmt::mhz(nvml->graphicsClockMHz)});
+					if (nvml->maxGraphicsClockMHz > 0)
+						info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMaxClock), gtop::fmt::mhz(nvml->maxGraphicsClockMHz)});
+					if (nvml->maxMemoryClockMHz > 0)
+						info.metrics.push_back({"Max mem clock", gtop::fmt::mhz(nvml->maxMemoryClockMHz)});
 					if (nvml->memoryClockMHz > 0)
 						info.metrics.push_back(
 							{gtop::i18n::tr(gtop::i18n::Text::LabelMemClock),
@@ -574,7 +578,7 @@ public:
 							{gtop::i18n::tr(gtop::i18n::Text::LabelMemBus),
 						     gtop::fmt::percent(nvml->memoryUtilization),
 						     nvml->memoryUtilization});
-					if (memories.empty() && nvml->memoryTotalMiB > 0 &&
+					if (dedicatedUsed < 0 && nvml->memoryTotalMiB > 0 &&
 					    nvml->memoryUsedMiB >= 0)
 						info.metrics.push_back(
 							{gtop::i18n::tr(gtop::i18n::Text::LabelVram),

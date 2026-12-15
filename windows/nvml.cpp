@@ -48,6 +48,7 @@ struct Api {
 	PowerFn power = nullptr;
 	PowerFn powerLimit = nullptr;
 	ClockFn clock = nullptr;
+	ClockFn maxClock = nullptr;
 	UtilizationFn utilization = nullptr;
 	MediaFn encoder = nullptr;
 	MediaFn decoder = nullptr;
@@ -86,6 +87,7 @@ const Api &api() {
 		result.powerLimit =
 			resolve<PowerFn>(result.library, "nvmlDeviceGetEnforcedPowerLimit");
 		result.clock = resolve<ClockFn>(result.library, "nvmlDeviceGetClockInfo");
+		result.maxClock = resolve<ClockFn>(result.library, "nvmlDeviceGetMaxClockInfo");
 		result.utilization = resolve<UtilizationFn>(
 			result.library, "nvmlDeviceGetUtilizationRates");
 		result.encoder = resolve<MediaFn>(
@@ -143,6 +145,10 @@ std::vector<NvmlDevice> queryNvml() {
 			result.graphicsClockMHz = value;
 		if (nvml.clock && nvml.clock(device, kClockMemory, &value) == kNvmlSuccess)
 			result.memoryClockMHz = value;
+		if (nvml.maxClock && nvml.maxClock(device, kClockGraphics, &value) == kNvmlSuccess)
+			result.maxGraphicsClockMHz = value;
+		if (nvml.maxClock && nvml.maxClock(device, kClockMemory, &value) == kNvmlSuccess)
+			result.maxMemoryClockMHz = value;
 		Utilization utilization{};
 		if (nvml.utilization &&
 		    nvml.utilization(device, &utilization) == kNvmlSuccess) {

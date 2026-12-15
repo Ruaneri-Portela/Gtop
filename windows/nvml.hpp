@@ -13,6 +13,8 @@ struct NvmlDevice {
 	double powerLimitW = -1;
 	double graphicsClockMHz = -1;
 	double memoryClockMHz = -1;
+	double maxGraphicsClockMHz = -1;
+	double maxMemoryClockMHz = -1;
 	double gpuUtilization = -1;
 	double memoryUtilization = -1;
 	double encoderUtilization = -1;

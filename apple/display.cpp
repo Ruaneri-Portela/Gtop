@@ -43,7 +43,7 @@ std::string joinApis(const GPUActivities &activity) {
 // btop (Apache-2.0), já que a GPU compartilha a RAM com a CPU.
 struct MemoryUsage {
 	double totalMiB = 0;
-	double usedMiB = 0;
+	double usedMiB = -1;
 };
 
 MemoryUsage unifiedMemory() {
@@ -55,12 +55,15 @@ MemoryUsage unifiedMemory() {
 
 	mach_port_t host = mach_host_self();
 	vm_size_t pageSize = 0;
-	if (host_page_size(host, &pageSize) != KERN_SUCCESS) return result;
+	if (host_page_size(host, &pageSize) != KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), host);
+		return result;
+	}
 	vm_statistics64_data_t stats{};
 	mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
-	if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats, &count) !=
-	    KERN_SUCCESS)
-		return result;
+	const auto status = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats, &count);
+	mach_port_deallocate(mach_task_self(), host);
+	if (status != KERN_SUCCESS) return result;
 
 	int64_t pages = static_cast<int64_t>(stats.active_count) +
 	                static_cast<int64_t>(stats.inactive_count) +
@@ -113,6 +116,9 @@ public:
 		// Processos que carregaram uma API de GPU mas não aparecem como
 		// clientes do IOGPU (OpenCL, por exemplo) completam a lista.
 		std::unordered_set<pid_t> knownPids;
+		std::unordered_set<const GPU *> refreshed;
+		for (auto &gpu : gpus)
+			if (gpu.refresh()) refreshed.insert(&gpu);
 		for (auto &gpu : gpus)
 			for (const auto &entry : gpu.get_activities())
 				knownPids.insert(entry.first);
@@ -120,7 +126,7 @@ public:
 
 		bool firstGpu = true;
 		for (auto &gpu : gpus) {
-			if (!gpu.refresh()) continue;
+			if (!refreshed.count(&gpu)) continue;
 			const auto &stats = gpu.get_statistics();
 			const auto &activities = gpu.get_activities();
 
@@ -163,10 +169,10 @@ public:
 			         : "N/A"});
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelVoltage),
-			     gtop::fmt::fixed(stats.gpu_voltage / 1000.0, 2) + " V"});
+			     stats.gpu_voltage >= 0 ? gtop::fmt::fixed(stats.gpu_voltage / 1000.0, 2) + " V" : "N/A"});
 
 			std::optional<double> gpuWatts;
-			if (stats.milliwatts > 0)
+			if (stats.milliwatts >= 0)
 				gpuWatts = static_cast<double>(stats.milliwatts) / 1000.0;
 			else if (rails.gpu)
 				gpuWatts = rails.gpu;
@@ -191,7 +197,7 @@ public:
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelUnifiedMem),
 			     gtop::fmt::ratio(memory.usedMiB, memory.totalMiB),
-			     memory.totalMiB > 0
+			     memory.totalMiB > 0 && memory.usedMiB >= 0
 			         ? gtop::fmt::clampPercent(memory.usedMiB * 100.0 /
 			                                   memory.totalMiB)
 			         : -1.0});
@@ -208,7 +214,21 @@ public:
 				{gtop::i18n::tr(gtop::i18n::Text::LabelRecoveries),
 			     std::to_string(stats.recovery_count)});
 
-			} // Apple-only IOReport/SMC/unified-memory telemetry
+			} else {
+				// Intel Macs: IOAccelerator driver statistics, not Apple SoC sensors.
+				if (stats.vramUsed >= 0 && stats.vramFree >= 0) {
+					const double used = stats.vramUsed / kMiB;
+					const double total = used + stats.vramFree / kMiB;
+					if (total > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelVram), gtop::fmt::ratio(used, total), 100.0 * used / total});
+				} else if (stats.vramUsed >= 0) {
+					info.metrics.push_back({"VRAM used", gtop::fmt::mib(stats.vramUsed / kMiB)});
+				}
+				if (stats.coreClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelClock), gtop::fmt::mhz(stats.coreClockMHz)});
+				if (stats.memoryClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), gtop::fmt::mhz(stats.memoryClockMHz)});
+				if (stats.discreteTemp > 0 && stats.discreteTemp <= 150) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelTemp), gtop::fmt::celsius(stats.discreteTemp)});
+				if (stats.fanRpm > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelFan), gtop::fmt::fixed(stats.fanRpm, 0) + " RPM"});
+				if (stats.boardWatts > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelPower), gtop::fmt::watts(stats.boardWatts)});
+			}
 			using ActivityEntry =
 				std::pair<const pid_t, std::tuple<GPUActivities, uint64_t, double>>;
 			std::vector<const ActivityEntry *> sorted;
