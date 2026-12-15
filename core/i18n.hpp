@@ -70,6 +70,7 @@ enum class Text {
 	MoreProcessesAbove,
 	HelpMoveProcess,
 	HelpSwitchGpu,
+	HelpSelectProcess,
 
 	// Métricas e tabelas
 	LabelGpu,
@@ -114,6 +115,10 @@ enum class Text {
 	LabelGpuNvml,
 	LabelFan,
 	LabelSocTemp,
+	LabelUnifiedMem,
+	LabelCpuPower,
+	LabelDramPower,
+	LabelPackagePower,
 
 	// Origens e mensagens
 	SourceApiOnly,

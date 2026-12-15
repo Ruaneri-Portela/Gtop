@@ -23,21 +23,30 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include "energy.hpp"
 #include "gpu.hpp"
 #include "iokit.hpp"
 
-//? This does not work for the same reason as in sensors.cpp
+//? Temperatura pelo IOHIDEventSystem. No M4 Pro os sensores não têm "GPU" no
+//? nome; o btop também aceita os sensores "PMU TP*g". A média evita somar
+//? vários sensores do mesmo bloco como se fossem um só.
 static double get_gpu_temperature() {
     CFDictionaryRef matching = create_hid_matching(0xff00, 5);
+    if (!matching) return 0.0;
     IOHIDEventSystemClientRef system = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
+    if (!system) {
+        CFRelease(matching);
+        return 0.0;
+    }
     IOHIDEventSystemClientSetMatching(system, matching);
     CFArrayRef services = IOHIDEventSystemClientCopyServices(system);
 
-    double gpu_temp = 0.0;
+    double sum = 0.0;
+    int count = 0;
 
     if (services != nullptr) {
-        CFIndex count = CFArrayGetCount(services);
-        for (CFIndex i = 0; i < count; i++) {
+        CFIndex n_services = CFArrayGetCount(services);
+        for (CFIndex i = 0; i < n_services; i++) {
             IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
             if (service != nullptr) {
                 CFStringRef name = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
@@ -46,14 +55,19 @@ static double get_gpu_temperature() {
                         safe_cfstring_to_std_string(name).value_or("");
                     CFRelease(name);
 
-                    //? In M4 CPU show all cores temperatures, but need to
-                    // parser
-                    if (sensor_name.find("GPU") != std::string::npos) {
+                    bool is_gpu_sensor = sensor_name.find("GPU") != std::string::npos;
+                    if (!is_gpu_sensor and sensor_name.rfind("PMU TP", 0) == 0 and
+                        !sensor_name.empty() and sensor_name.back() == 'g') {
+                        is_gpu_sensor = true;
+                    }
+
+                    if (is_gpu_sensor) {
                         IOHIDEventRef event = IOHIDServiceClientCopyEvent(service, kIOHIDEventTypeTemperature, 0, 0);
                         if (event != nullptr) {
                             double temp = IOHIDEventGetFloatValue(event, IOHIDEventFieldBase(kIOHIDEventTypeTemperature));
                             if (temp > 0 and temp < 150) {  //? Sanity check
-                                gpu_temp += temp;
+                                sum += temp;
+                                ++count;
                             }
                             CFRelease(event);
                         }
@@ -65,7 +79,7 @@ static double get_gpu_temperature() {
     }
     CFRelease(matching);
     CFRelease(system);
-    return gpu_temp;
+    return count > 0 ? sum / count : 0.0;
 }
 
 void GPUActivities::map_key_to_usage_number(GPUActivities::Usage& usage, const std::string& key, int64_t value) {
@@ -334,7 +348,7 @@ void GPU::lookup(io_object_t io_accelerator) {
             }
 
             auto value = safe_cfnumber_to_int64(static_cast<CFNumberRef>(values[i]));
-            if (key) {
+            if (value) {
                 map_key_to_performance_statistics(*key, *value);
             }
         }
@@ -445,13 +459,6 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
     double temp_sum = 0.0;
     int64_t temp_count = 0;
 
-    //? Map unit to nanojoules conversion factor
-    static const std::unordered_map<std::string, long long> unit_to_nj {
-        {"mJ", 1'000'000},  // 1 mJ = 1e6 nJ
-        {"uJ", 1'000},      // 1 µJ = 1e3 nJ
-        {"nJ", 1}           // 1 nJ = 1 nJ
-    };
-
     CFIndex count = CFArrayGetCount(channel_array);
 
     for (CFIndex i = 0; i < count; i++) {
@@ -551,18 +558,17 @@ void GPU::parser_channels(CFDictionaryRef delta, double elapsedSeconds) {
 
             int64_t energy_value = IOReport::SimpleGetIntegerValue(channel, 0);
 
-            long long factor = 1'000'000'000;  // default to 1 nJ = 1e-9 J
-            if (unit_to_nj.count(unit)){
-                factor = unit_to_nj.at(unit);
+            if (energy_value > 0) {
+                if (const auto factor = gtop::apple::nanoJoulesPerUnit(unit)) {
+                    n_joule += static_cast<uint64_t>(static_cast<double>(energy_value) * *factor);
+                }
             }
-
-            n_joule += energy_value * factor;
         }
     }
 
-    //? Compute power in mW
-    if (elapsedSeconds > 0 and n_joule > 0) {
-        statistics.milliwatts = static_cast<int64_t>(static_cast<double>(n_joule) * 1e-6 / elapsedSeconds);
+    //? Compute power in mW (nJ/s == 1e-6 mW)
+    if (const auto watts = gtop::apple::wattsFromEnergy(static_cast<int64_t>(n_joule), "nJ", elapsedSeconds)) {
+        statistics.milliwatts = static_cast<int64_t>(*watts * 1000.0);
     }
 
     //? This does not work on my M4 Pro
@@ -609,11 +615,12 @@ bool GPU::refresh() {
             prev_sample = current_sample;
         }
         prev_sample_time = currentTime;
+    }
 
-        //? If IOReport didn't provide temperature, fall back to IOHIDSensors
-        if (statistics.temp_c <= 0.0) {
-            statistics.temp_c = get_gpu_temperature();
-        }
+    //? IOReport não publica temperatura utilizável neste Mac; IOHID é o
+    //? último recurso (o SMC é consultado pelo provedor de plataforma).
+    if (statistics.temp_c <= 0.0) {
+        statistics.temp_c = get_gpu_temperature();
     }
 
     lookup_process_percentage();

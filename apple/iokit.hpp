@@ -88,6 +88,7 @@ using IOReportSubscriptionRef = CFTypeRef;
         extern CFStringRef (*ChannelGetChannelName)(CFDictionaryRef);
         extern CFStringRef (*ChannelGetUnitLabel)(CFDictionaryRef);
         extern CFStringRef (*ChannelGetDriverName)(CFDictionaryRef);
+        extern uint64_t (*ChannelGetChannelID)(CFDictionaryRef);
 
         extern int32_t (*StateGetCount)(CFDictionaryRef);
         extern CFStringRef (*StateGetNameForIndex)(CFDictionaryRef, int32_t);

@@ -44,6 +44,7 @@ namespace IOReport {
     CFStringRef (*ChannelGetChannelName)(CFDictionaryRef) = nullptr;
     CFStringRef (*ChannelGetUnitLabel)(CFDictionaryRef) = nullptr;
     CFStringRef (*ChannelGetDriverName)(CFDictionaryRef) = nullptr;
+    uint64_t (*ChannelGetChannelID)(CFDictionaryRef) = nullptr;
 
     int32_t (*StateGetCount)(CFDictionaryRef) = nullptr;
     CFStringRef (*StateGetNameForIndex)(CFDictionaryRef, int32_t) = nullptr;
@@ -85,6 +86,7 @@ namespace IOReport {
         LOAD_FUNC(StateGetResidency)
         LOAD_FUNC(SimpleGetIntegerValue)
         LOAD_FUNC(ChannelGetDriverName)
+        LOAD_FUNC(ChannelGetChannelID)
 
     #undef LOAD_FUNC
     }

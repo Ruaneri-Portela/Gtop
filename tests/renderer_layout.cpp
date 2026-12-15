@@ -108,6 +108,14 @@ int main() {
 			require(sameLine, "help should be a side column on wide terminals");
 		else
 			require(!sameLine, "help should stack above content on narrow terminals");
+
+		view.processSelected = false;
+		const std::string withoutDetail = renderer.render(data, view);
+		checkFrame(withoutDetail, width, 30,
+		           (label + " without detail").c_str());
+		require(withoutDetail.find("Selected process") == std::string::npos,
+		        "deselected process should hide the detail card");
+		view.processSelected = true;
 	}
 	{
 		auto multi = data;

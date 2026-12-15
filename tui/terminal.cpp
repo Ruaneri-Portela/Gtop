@@ -165,6 +165,8 @@ Key Session::poll(int timeoutMs) {
 		case VK_NEXT: return Key::PageDown;
 		case VK_HOME: return Key::Home;
 		case VK_END: return Key::End;
+		case VK_RETURN: return Key::Enter;
+		case VK_ESCAPE: return Key::Escape;
 		default: break;
 		}
 		switch (key.uChar.UnicodeChar) {
@@ -277,6 +279,7 @@ Key parseKey(std::string &buffer) {
 	case 'p': case 'P': case ' ': return Key::Pause;
 	case 'h': case 'H': case '?': return Key::Help;
 	case '\t': return Key::Tab;
+	case '\r': case '\n': return Key::Enter;
 	default: return Key::Unknown;
 	}
 }
@@ -333,19 +336,32 @@ Key Session::poll(int timeoutMs) {
 		const Key key = parseKey(impl_->pending);
 		if (key != Key::None) return key;
 	}
+	// Um ESC sozinho pode ser a tecla Escape ou o começo de uma sequência de
+	// seta que ainda não chegou. Espera alguns milissegundos por mais bytes
+	// antes de decidir.
+	const bool pendingEscape =
+		impl_->pending.size() == 1 && impl_->pending[0] == '\x1b';
 	fd_set readSet;
 	FD_ZERO(&readSet);
 	FD_SET(STDIN_FILENO, &readSet);
 	timeval wait{};
 	timeval *waitPointer = nullptr;
-	if (timeoutMs >= 0) {
-		wait.tv_sec = timeoutMs / 1000;
-		wait.tv_usec = (timeoutMs % 1000) * 1000;
+	int waitMs = timeoutMs;
+	if (pendingEscape) waitMs = waitMs < 0 ? 10 : std::min(waitMs, 10);
+	if (waitMs >= 0) {
+		wait.tv_sec = waitMs / 1000;
+		wait.tv_usec = (waitMs % 1000) * 1000;
 		waitPointer = &wait;
 	}
 	const int ready = select(STDIN_FILENO + 1, &readSet, nullptr, nullptr, waitPointer);
 	if (ready < 0) return g_resized ? (g_resized = 0, Key::Resize) : Key::None;
-	if (ready == 0) return Key::None;
+	if (ready == 0) {
+		if (pendingEscape) {
+			impl_->pending.clear();
+			return Key::Escape;
+		}
+		return Key::None;
+	}
 	char buffer[64];
 	const ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
 	if (count <= 0) return Key::None;

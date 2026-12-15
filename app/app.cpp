@@ -72,6 +72,7 @@ int run(const Options &options) {
 	std::string notice;
 	size_t selectedGpu = 0;
 	size_t selectedProcess = 0;
+	bool processSelected = true;
 
 	auto viewport = [&] {
 		term::Size size = term::size();
@@ -152,6 +153,7 @@ int run(const Options &options) {
 		view.sampleNumber = sampleNumber;
 		view.selectedGpu = selectedGpu;
 		view.selectedProcess = selectedProcess;
+		view.processSelected = processSelected;
 		const std::string frame = renderer.render(sample, view);
 		if (options.once) {
 			std::cout << frame << "\n";
@@ -271,6 +273,14 @@ int run(const Options &options) {
 			break;
 		case term::Key::Help:
 			showHelp = !showHelp;
+			dirty = true;
+			break;
+		case term::Key::Enter:
+			processSelected = true;
+			dirty = true;
+			break;
+		case term::Key::Escape:
+			processSelected = false;
 			dirty = true;
 			break;
 		case term::Key::Resize:

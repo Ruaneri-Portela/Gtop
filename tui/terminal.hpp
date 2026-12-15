@@ -50,6 +50,8 @@ enum class Key {
 	PageDown,
 	Home,
 	End,
+	Enter,
+	Escape,
 	Resize,
 	Unknown,
 };

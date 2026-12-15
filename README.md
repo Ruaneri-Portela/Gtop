@@ -9,6 +9,9 @@ processos.
 
 - Painel por GPU com utilização, memória dedicada/compartilhada, engines,
   processos e tabelas específicas de cada driver.
+- Coluna `API` padronizada entre os portes (Metal, Vulkan, OpenGL, OpenCL,
+  Direct3D, CUDA, Level Zero...) e coluna `ENGINES` com as engines de hardware
+  por processo (render, compute, 3D, enc, dec...) quando o sistema as expõe.
 - Navegação: setas para percorrer processos, `Tab` para trocar de GPU e um card
   no topo com todos os dados do processo selecionado.
 - Interface em inglês (EN_US) e português do Brasil (PT_BR), com detecção por
@@ -56,6 +59,7 @@ Gtop --ascii --no-color      # terminal conservador
 | `Home` / `End` | Primeiro / último processo |
 | `Tab` / `Shift+Tab` | Próxima / GPU anterior |
 | `←` / `→` | Também troca de GPU |
+| `Enter` / `Esc` | Seleciona / desseleciona o processo |
 | `r` | Forçar atualização |
 | `+` / `-` | Intervalo mais rápido / mais lento |
 | `p`, espaço | Pausar / retomar |
@@ -168,18 +172,39 @@ destaque e o outro em tom apagado.
 
 ### macOS
 
-`apple/display.cpp` monta o `Sample`; `apple/gpu.cpp` monitora a GPU e
-`apple/npu.cpp` calcula a potência média do Neural Engine em watts pelo delta
-de energia dos canais `ANE Energy` do IOReport. Se o canal estiver ausente, a
-NPU mostra `N/A`. Potência não representa percentual de utilização.
+`apple/display.cpp` monta o `Sample`; `apple/gpu.cpp` monitora a GPU,
+`apple/npu.cpp` mede a potência do Neural Engine, `apple/clpc.cpp` lê os ralis
+de energia do driver CLPC e `apple/smc.cpp` lê temperatura e ventoinhas.
 
 - **IOKit/IOAccelerator** para descoberta e `PerformanceStatistics`
-  (utilização, memória, cenas, recuperações).
-- **IOReport** para P-states (frequência/tensão médias ponderadas), energia
-  (mJ/µJ/nJ → W) e estatísticas de utilização.
-- **IOHID** como fallback de sensores de temperatura.
-- Processos: delta de tempo de GPU por cliente, APIs (Metal etc.) e nome,
-  ordenados por uso.
+  (utilização do dispositivo/renderizador/tiler, memória do sistema em uso,
+  cenas, divisões, recuperações, tamanho do PB).
+- **IOReport** para os P-states da GPU (`GPUPH`): a residência por estado é
+  combinada com a tabela DVFS do `pmgr` (`voltage-states9`) para produzir
+  frequência e tensão médias ponderadas e a utilização real por residência.
+  A energia da GPU vem do canal `GPU Energy` do AGX (nJ) do `Energy Model`.
+- **CLPC** (`apple/clpc.cpp`): no macOS 27 o `Energy Model` do PMGR só é
+  recalculado para quem tem a entitlement privada
+  `com.apple.private.pmgr.nrg.reporting`. O driver CLPC publica os mesmos
+  acumuladores sem esse bloqueio, então CPU, GPU, ANE, DRAM, DCS e pacote são
+  lidos dele quando disponíveis. A tabela de chaves por SoC e os índices do
+  macOS 27 foram portados do macpow (MIT), derivados do macmon. O Neural
+  Engine aparece no painel de sistema com potência e temperatura do ANE.
+- **SMC** (`apple/smc.cpp`): temperatura da GPU (`Tg*`), do ANE (`Ta*`), da CPU
+  (`Tp*`/`Te*`) e do SoC (média de todos os sensores plausíveis), além das
+  ventoinhas (`FNum`/`F<n>Ac`). No macOS 27, os canais `GPU Stats/Temperature`
+  do IOReport vêm zerados no M4 Pro, por isso o SMC é a fonte real.
+- **IOHID** permanece como fallback de temperatura quando o SMC não expõe um
+  sensor (incluindo os nomes `PMU TP*g` usados em outros modelos).
+- **Memória unificada**: total via `hw.memsize` e usado via `host_statistics64`
+  (a mesma conta do btop), exibidos como um medidor no cartão da GPU.
+- **Processos**: delta de tempo de GPU por cliente IOGPU, APIs (Metal etc.),
+  nome, ordenados por uso, com memória residente via `libproc`
+  (`PROC_PIDTASKINFO`). Processos que carregaram uma API de GPU mas não são
+  clientes do IOGPU (OpenCL, por exemplo) são descobertos pelas regiões
+  mapeadas com uma varredura incremental em cache e entram como `API only`
+  (GPU% `N/A`). No macOS a coluna `ENGINES` fica `N/A`: o sistema não expõe
+  contadores de engine de hardware por processo.
 
 ## Testes
 
@@ -191,6 +216,9 @@ ctest --test-dir build -C Debug --output-on-failure
 - `RendererLayout`: garante que cada quadro interativo tem exatamente a largura
   e a altura do terminal, testa o card de seleção e a ajuda lateral.
 - `I18n`: valida o catálogo EN/PT e o parsing de idioma.
+- `Energy`: conversão de unidades de energia do IOReport (nJ/µJ/mJ) para watts.
+- `ClpcKeys`: IDs dos ralis CLPC por SoC e versão do macOS, conferidos contra a
+  tabela do macpow/macmon.
 - `LinuxGpuFixtures` (Linux): fixtures de V3D/proc e Jetson/devfreq sem
   hardware real.
 
@@ -203,7 +231,19 @@ ctest --test-dir build -C Debug --output-on-failure
 - Temperatura/potência de iGPU dependem do driver (Level Zero no Windows,
   hwmon no Linux). Quando ausentes, o Gtop mostra `N/A`.
 - IOReport no macOS é uma API privada, carregada via `dlopen`, e pode mudar
-  entre versões.
+  entre versões. Os IDs CLPC são conhecidos apenas para os SoCs listados e o
+  macOS 27; em versões futuras o Gtop volta ao `Energy Model` e mostra `N/A`
+  quando ele estiver bloqueado.
+- Potências por rali precisam de duas amostras; a primeira pode aparecer como
+  `N/A`, igual aos percentuais por processo.
+- A potência do ANE não representa percentual de utilização: o IOReport não
+  expõe um contador de ocupação do Neural Engine.
+- A descoberta de processos por API no macOS é incremental e fica em cache por
+  pid; um processo que carregue uma API depois da primeira varredura só aparece
+  na próxima execução do Gtop.
+
+Créditos de código adaptado de outros projetos: veja
+`THIRD_PARTY_NOTICES.md`.
 
 ## Licença
 

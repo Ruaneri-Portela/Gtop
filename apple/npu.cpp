@@ -1,4 +1,8 @@
 #include "npu.hpp"
+
+#include <chrono>
+
+#include "energy.hpp"
 #include "iokit.hpp"
 
 AppleNPU::AppleNPU() {
@@ -12,6 +16,11 @@ AppleNPU::AppleNPU() {
 	CFMutableDictionaryRef selected = nullptr;
 	subscription = IOReport::CreateSubscription(nullptr, channels, &selected, 0, nullptr);
 	if (selected) CFRelease(selected);
+	if (!subscription) return;
+	// Primeira amostra guardada no construtor: a primeira chamada a power() já
+	// tem um delta para medir em vez de devolver N/A.
+	previous = IOReport::CreateSamples(subscription, channels, nullptr);
+	timestamp = Clock::now();
 }
 
 AppleNPU::~AppleNPU() {
@@ -20,25 +29,28 @@ AppleNPU::~AppleNPU() {
 	if (channels) CFRelease(channels);
 }
 
-static std::optional<double> aneJoules(CFDictionaryRef delta) {
+// Soma a energia dos canais do ANE. Neste Mac o canal se chama apenas "ANE"
+// (o Energy Model também publica "ANE ..." em outros modelos), por isso o
+// prefixo é o critério, como no mactop e no macpow.
+static std::optional<int64_t> aneNanojoules(CFDictionaryRef delta) {
 	auto list = static_cast<CFArrayRef>(CFDictionaryGetValue(delta, CFSTR("IOReportChannels")));
 	if (!list || CFGetTypeID(list) != CFArrayGetTypeID()) return {};
-	std::optional<double> total;
+	int64_t total = 0;
+	bool found = false;
 	for (CFIndex i = 0; i < CFArrayGetCount(list); ++i) {
 		auto channel = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(list, i));
 		if (!channel || CFGetTypeID(channel) != CFDictionaryGetTypeID()) continue;
 		auto name = safe_cfstring_to_std_string(IOReport::ChannelGetChannelName(channel));
-		if (!name || name->find("ANE Energy") == std::string::npos) continue;
+		if (!name || name->rfind("ANE", 0) != 0) continue;
 		auto unit = safe_cfstring_to_std_string(IOReport::ChannelGetUnitLabel(channel));
-		double scale;
-		if (unit == "mJ") scale = 1e-3;
-		else if (unit == "uJ" || unit == "µJ") scale = 1e-6;
-		else if (unit == "nJ") scale = 1e-9;
-		else return {};
+		const auto factor = gtop::apple::nanoJoulesPerUnit(unit.value_or(""));
+		if (!factor) continue;
 		auto energy = IOReport::SimpleGetIntegerValue(channel, 0);
-		if (energy < 0) return {};
-		total = total.value_or(0) + energy * scale;
+		if (energy < 0) continue;
+		total += static_cast<int64_t>(static_cast<double>(energy) * *factor);
+		found = true;
 	}
+	if (!found) return {};
 	return total;
 }
 
@@ -53,8 +65,10 @@ std::optional<double> AppleNPU::power() {
 	double seconds = std::chrono::duration<double>(now - timestamp).count();
 	timestamp = now;
 	if (!delta) return {};
-	auto energy = aneJoules(delta);
+	auto energy = aneNanojoules(delta);
 	CFRelease(delta);
-	if (!energy || seconds <= 0) return {};
-	return *energy / seconds;
+	if (!energy) return {};
+	const auto watts = gtop::apple::wattsFromEnergy(*energy, "nJ", seconds);
+	if (!watts || *watts <= 0.0) return {};
+	return watts;
 }

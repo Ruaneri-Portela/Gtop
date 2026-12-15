@@ -21,6 +21,7 @@ struct ViewState {
 	unsigned long long sampleNumber = 0;
 	size_t selectedGpu = 0;
 	size_t selectedProcess = 0;
+	bool processSelected = true;
 };
 
 // Desenha uma amostra em texto pronto para o terminal. Mantém o histórico

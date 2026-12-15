@@ -108,6 +108,8 @@ const Entry kEntries[] = {
 	{Text::MoreProcessesAbove, "+ {} above", "+ {} acima"},
 	{Text::HelpMoveProcess, "Move between processes", "Move entre processos"},
 	{Text::HelpSwitchGpu, "Switch GPU", "Trocar de GPU"},
+	{Text::HelpSelectProcess, "Select / deselect process",
+	 "Selecionar / desselecionar processo"},
 
 	{Text::LabelGpu, "GPU", "GPU"},
 	{Text::LabelVram, "VRAM", "VRAM"},
@@ -152,6 +154,10 @@ const Entry kEntries[] = {
 	{Text::LabelGpuNvml, "GPU (NVML)", "GPU (NVML)"},
 	{Text::LabelFan, "Fan", "Ventoinha"},
 	{Text::LabelSocTemp, "SoC temp", "Temp. SoC"},
+	{Text::LabelUnifiedMem, "Unified mem", "Mem. unificada"},
+	{Text::LabelCpuPower, "CPU power", "Pot\xC3\xAAncia CPU"},
+	{Text::LabelDramPower, "DRAM power", "Pot\xC3\xAAncia DRAM"},
+	{Text::LabelPackagePower, "Package", "Pacote"},
 
 	{Text::SourceApiOnly, "API loaded; GPU assignment/use N/A",
 	 "API carregada; atribui\xC3\xA7\xC3\xA3o/uso da GPU N/A"},

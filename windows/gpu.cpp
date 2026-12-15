@@ -5,6 +5,7 @@
 #include <psapi.h>
 #include <pdh.h>
 
+#include "core/api.hpp"
 #include "core/format.hpp"
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
@@ -663,7 +664,8 @@ public:
 				row.gpu = gtop::fmt::percent(percent);
 				row.usage = percent;
 				const auto engines = usage.engines.find(pid);
-				row.engines = engines == usage.engines.end() ? "N/A" : engines->second;
+				const std::string hardwareEngines =
+				    engines == usage.engines.end() ? "" : engines->second;
 				if (rank < 16) {
 					HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION |
 					                                 PROCESS_VM_READ,
@@ -674,6 +676,8 @@ public:
 					}
 				}
 				if (row.api.empty()) row.api = "N/A";
+				row.api = gtop::api::canonicalList(row.api);
+				row.engines = hardwareEngines.empty() ? "N/A" : hardwareEngines;
 				const auto adapterProcesses =
 					processMemory == reading.processMemoryMiB.end()
 						? nullptr

@@ -38,7 +38,8 @@ if(WIN32)
     target_link_libraries(Gtop PRIVATE dxgi psapi pdh)
 elseif(APPLE)
     target_sources(Gtop PRIVATE
-        apple/display.cpp apple/gpu.cpp apple/iokit.cpp apple/npu.cpp)
+        apple/display.cpp apple/gpu.cpp apple/iokit.cpp apple/npu.cpp
+        apple/smc.cpp apple/clpc.cpp apple/process_scan.cpp)
     target_link_libraries(Gtop PRIVATE
         "-framework IOKit" "-framework CoreFoundation")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -64,6 +65,22 @@ if(BUILD_TESTING)
     add_executable(GtopI18nTest tests/i18n.cpp)
     target_link_libraries(GtopI18nTest PRIVATE gtop_tui)
     add_test(NAME I18n COMMAND GtopI18nTest)
+
+    add_executable(GtopEnergyTest tests/energy.cpp)
+    target_link_libraries(GtopEnergyTest PRIVATE gtop_tui)
+    add_test(NAME Energy COMMAND GtopEnergyTest)
+
+    add_executable(GtopClpcKeysTest tests/clpc_keys.cpp)
+    target_link_libraries(GtopClpcKeysTest PRIVATE gtop_tui)
+    add_test(NAME ClpcKeys COMMAND GtopClpcKeysTest)
+
+    add_executable(GtopSmcValueTest tests/smc_value.cpp)
+    target_link_libraries(GtopSmcValueTest PRIVATE gtop_tui)
+    add_test(NAME SmcValue COMMAND GtopSmcValueTest)
+
+    add_executable(GtopApiTest tests/api.cpp)
+    target_link_libraries(GtopApiTest PRIVATE gtop_tui)
+    add_test(NAME Api COMMAND GtopApiTest)
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(GtopLinuxFixtureTest

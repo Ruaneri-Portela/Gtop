@@ -1,12 +1,22 @@
+#include "clpc.hpp"
 #include "gpu.hpp"
 #include "npu.hpp"
+#include "process_scan.hpp"
+#include "smc.hpp"
 
+#include "core/api.hpp"
 #include "core/format.hpp"
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
 
+#include <libproc.h>
+#include <mach/mach.h>
+#include <mach/vm_statistics.h>
+#include <sys/sysctl.h>
+
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_set>
@@ -28,6 +38,59 @@ std::string joinApis(const GPUActivities &activity) {
 	return result.empty() ? "N/A" : result;
 }
 
+// Memória unificada do sistema: total do sysctl e usada pela mesma conta do
+// btop (Apache-2.0), já que a GPU compartilha a RAM com a CPU.
+struct MemoryUsage {
+	double totalMiB = 0;
+	double usedMiB = 0;
+};
+
+MemoryUsage unifiedMemory() {
+	MemoryUsage result;
+	int64_t total = 0;
+	size_t length = sizeof(total);
+	if (sysctlbyname("hw.memsize", &total, &length, nullptr, 0) == 0 && total > 0)
+		result.totalMiB = static_cast<double>(total) / kMiB;
+
+	mach_port_t host = mach_host_self();
+	vm_size_t pageSize = 0;
+	if (host_page_size(host, &pageSize) != KERN_SUCCESS) return result;
+	vm_statistics64_data_t stats{};
+	mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+	if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats, &count) !=
+	    KERN_SUCCESS)
+		return result;
+
+	int64_t pages = static_cast<int64_t>(stats.active_count) +
+	                static_cast<int64_t>(stats.inactive_count) +
+	                static_cast<int64_t>(stats.wire_count) +
+	                static_cast<int64_t>(stats.speculative_count) +
+	                static_cast<int64_t>(stats.compressor_page_count) -
+	                static_cast<int64_t>(stats.purgeable_count) -
+	                static_cast<int64_t>(stats.external_page_count);
+	if (pages < 0) pages = 0;
+	result.usedMiB = static_cast<double>(pages) * pageSize / kMiB;
+	return result;
+}
+
+std::string processMemory(pid_t pid) {
+	struct proc_taskinfo info {};
+	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info)) ==
+	        static_cast<int>(sizeof(info)) &&
+	    info.pti_resident_size > 0)
+		return gtop::fmt::mib(static_cast<double>(info.pti_resident_size) / kMiB);
+	return "N/A";
+}
+
+std::string joinFans(const std::vector<double> &fans) {
+	std::string result;
+	for (double rpm : fans) {
+		if (!result.empty()) result += ", ";
+		result += gtop::fmt::fixed(rpm, 0) + " RPM";
+	}
+	return result;
+}
+
 } // namespace
 
 class MacProvider final : public gtop::GpuProvider {
@@ -35,10 +98,26 @@ public:
 	gtop::Sample sample() override {
 		gtop::Sample result;
 		result.platform = "macOS";
+
+		const ClpcRails rails = clpc_.sample();
+		const SmcTemperatures temperatures = smc_.temperatures();
+		const std::vector<double> fans = smc_.fanRpm();
+		const MemoryUsage memory = unifiedMemory();
+
 		auto &gpus = ioGPU_.get_gpus();
 		if (gpus.empty())
 			result.messages.push_back(
 				gtop::i18n::tr(gtop::i18n::Text::MessageNoIoAccelerator));
+
+		// Processos que carregaram uma API de GPU mas não aparecem como
+		// clientes do IOGPU (OpenCL, por exemplo) completam a lista.
+		std::unordered_set<pid_t> knownPids;
+		for (auto &gpu : gpus)
+			for (const auto &entry : gpu.get_activities())
+				knownPids.insert(entry.first);
+		const auto &apiProcesses = apiScanner_.refresh(knownPids);
+
+		bool firstGpu = true;
 		for (auto &gpu : gpus) {
 			gpu.refresh();
 			const auto &stats = gpu.get_statistics();
@@ -72,14 +151,28 @@ public:
 				{gtop::i18n::tr(gtop::i18n::Text::LabelFreq),
 			     gtop::fmt::mhz(stats.gpu_frequency / 1e6)});
 			info.metrics.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelMaxClock),
+			     gpu.get_max_frequency() > 0
+			         ? gtop::fmt::mhz(gpu.get_max_frequency() / 1e6)
+			         : "N/A"});
+			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelVoltage),
 			     gtop::fmt::fixed(stats.gpu_voltage / 1000.0, 2) + " V"});
+
+			std::optional<double> gpuWatts;
+			if (stats.milliwatts > 0)
+				gpuWatts = static_cast<double>(stats.milliwatts) / 1000.0;
+			else if (rails.gpu)
+				gpuWatts = rails.gpu;
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelPower),
-			     gtop::fmt::watts(stats.milliwatts / 1000.0)});
+			     gpuWatts ? gtop::fmt::watts(*gpuWatts) : "N/A"});
+
+			const double temperature =
+			    stats.temp_c > 0.0 ? stats.temp_c : temperatures.gpu.value_or(0.0);
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelTemp),
-			     gtop::fmt::celsius(stats.temp_c)});
+			     gtop::fmt::celsius(temperature)});
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelSysMem),
 			     gtop::fmt::mib(stats.alloc_system_memory / kMiB)});
@@ -89,6 +182,13 @@ public:
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelDriver),
 			     gtop::fmt::mib(stats.in_use_system_memory_driver / kMiB)});
+			info.metrics.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelUnifiedMem),
+			     gtop::fmt::ratio(memory.usedMiB, memory.totalMiB),
+			     memory.totalMiB > 0
+			         ? gtop::fmt::clampPercent(memory.usedMiB * 100.0 /
+			                                   memory.totalMiB)
+			         : -1.0});
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelPbAlloc),
 			     gtop::fmt::mib(stats.allocated_pb_size / kMiB)});
@@ -120,28 +220,86 @@ public:
 				row.name = activity.name;
 				row.gpu = gtop::fmt::percent(percentage);
 				row.usage = percentage;
-				row.engines = "GPU";
-				row.api = joinApis(activity);
-				row.memory = "N/A";
+				row.api = gtop::api::canonicalList(joinApis(activity));
+				row.engines = "N/A";
+				row.memory = processMemory(pid);
 				info.processes.push_back(std::move(row));
+			}
+
+			if (firstGpu) {
+				std::vector<const MacApiProcess *> extra;
+				for (const auto &[pid, entry] : apiProcesses) {
+					if (knownPids.count(pid) != 0) continue;
+					extra.push_back(&entry);
+				}
+				// APIs de computação primeiro: é o caso que o IOGPU não cobre.
+				const auto rank = [](const MacApiProcess &process) {
+					if (process.apis.find("OpenCL") != std::string::npos) return 0;
+					if (process.apis.find("CUDA") != std::string::npos) return 1;
+					if (process.apis.find("Vulkan") != std::string::npos) return 2;
+					if (process.apis.find("Level Zero") != std::string::npos) return 3;
+					if (process.apis.find("OpenGL") != std::string::npos) return 4;
+					return 5;
+				};
+				std::sort(extra.begin(), extra.end(),
+				          [&](const MacApiProcess *left, const MacApiProcess *right) {
+					          const int leftRank = rank(*left);
+					          const int rightRank = rank(*right);
+					          if (leftRank != rightRank) return leftRank < rightRank;
+					          return left->pid < right->pid;
+				          });
+				for (const auto *entry : extra) {
+					gtop::ProcessRow row;
+					row.pid = std::to_string(entry->pid);
+					row.name = entry->name;
+					row.api = entry->apis;
+					row.engines = "N/A";
+					row.memory = processMemory(entry->pid);
+					row.gpu = "N/A";
+					row.usage = -1.0;
+					info.processes.push_back(std::move(row));
+				}
+				firstGpu = false;
 			}
 
 			result.gpus.push_back(std::move(info));
 		}
 
-		if (const auto watts = npu_.power())
+		const auto aneWatts = rails.ane ? rails.ane : npu_.power();
+		std::string neural = aneWatts ? gtop::fmt::watts(*aneWatts) : "N/A";
+		if (temperatures.ane)
+			neural += " \xC2\xB7 " + gtop::fmt::celsius(*temperatures.ane);
+		result.system.push_back(
+			{gtop::i18n::tr(gtop::i18n::Text::LabelNeuralEngine), neural});
+
+		if (rails.cpu)
 			result.system.push_back(
-				{gtop::i18n::tr(gtop::i18n::Text::LabelNeuralEngine),
-			     gtop::fmt::watts(*watts)});
-		else
+				{gtop::i18n::tr(gtop::i18n::Text::LabelCpuPower),
+			     gtop::fmt::watts(*rails.cpu)});
+		if (rails.dram)
 			result.system.push_back(
-				{gtop::i18n::tr(gtop::i18n::Text::LabelNeuralEngine), "N/A"});
+				{gtop::i18n::tr(gtop::i18n::Text::LabelDramPower),
+			     gtop::fmt::watts(*rails.dram)});
+		if (rails.package)
+			result.system.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelPackagePower),
+			     gtop::fmt::watts(*rails.package)});
+		if (!fans.empty())
+			result.system.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelFan), joinFans(fans)});
+		if (temperatures.soc)
+			result.system.push_back(
+				{gtop::i18n::tr(gtop::i18n::Text::LabelSocTemp),
+			     gtop::fmt::celsius(*temperatures.soc)});
 		return result;
 	}
 
 private:
 	IOGPU ioGPU_;
 	AppleNPU npu_;
+	ClpcSampler clpc_;
+	SmcConnection smc_;
+	MacApiProcessScanner apiScanner_;
 };
 
 std::unique_ptr<gtop::GpuProvider> gtop::createPlatformProvider() {

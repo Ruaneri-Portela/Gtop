@@ -541,6 +541,7 @@ std::vector<std::string> Renderer::helpPanel(int width) const {
 		{"q, Ctrl+C", i18n::Text::HelpQuit},
 		{"\xE2\x86\x91 / \xE2\x86\x93", i18n::Text::HelpMoveProcess},
 		{"Tab", i18n::Text::HelpSwitchGpu},
+		{"Enter / Esc", i18n::Text::HelpSelectProcess},
 		{"r", i18n::Text::HelpRefresh},
 		{"+ / -", i18n::Text::HelpFasterSlower},
 		{"p, space", i18n::Text::HelpPause},
@@ -594,7 +595,7 @@ std::string Renderer::render(const Sample &sample, const ViewState &view) const 
 			? nullptr
 			: &sample.gpus[std::min(view.selectedGpu, sample.gpus.size() - 1)];
 	const ProcessRow *focusedProcess = nullptr;
-	if (focusedGpu && !focusedGpu->processes.empty())
+	if (view.processSelected && focusedGpu && !focusedGpu->processes.empty())
 		focusedProcess =
 			&focusedGpu->processes[std::min(view.selectedProcess,
 			                               focusedGpu->processes.size() - 1)];

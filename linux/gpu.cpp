@@ -1,3 +1,4 @@
+#include "core/api.hpp"
 #include "core/format.hpp"
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
@@ -447,9 +448,9 @@ void appendClientRows(gtop::GpuInfo &info, const Clients &clients) {
 		row.name = clean(c.name);
 		row.gpu = c.busy < 0 ? "N/A" : gtop::fmt::percent(c.busy);
 		row.usage = c.busy;
-		row.engines = c.engines.empty() ? "N/A" : c.engines;
 		row.memory = c.memoryMiB < 0 ? "N/A" : gtop::fmt::mib(c.memoryMiB);
-		row.api = c.apis.empty() ? "N/A" : c.apis;
+		row.api = gtop::api::canonicalList(c.apis);
+		row.engines = c.engines.empty() ? "N/A" : c.engines;
 		info.processes.push_back(std::move(row));
 	}
 }
@@ -743,11 +744,11 @@ public:
 					};
 					addEngine("Enc", process.encoder);
 					addEngine("Dec", process.decoder);
-					row.engines = engines.empty() ? "nvidia-smi" : engines;
 					row.memory = process.memoryMiB == "N/A"
 					                 ? "N/A"
 					                 : gtop::fmt::mib(number(process.memoryMiB));
-					row.api = process.apis;
+					row.api = gtop::api::canonicalList(process.apis);
+					row.engines = engines.empty() ? "N/A" : engines;
 					info.processes.push_back(std::move(row));
 				}
 				std::stable_sort(info.processes.begin(), info.processes.end(),
