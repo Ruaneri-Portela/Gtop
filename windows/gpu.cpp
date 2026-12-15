@@ -6,6 +6,7 @@
 #include <pdh.h>
 
 #include "core/api.hpp"
+#include "core/gpu_arch.hpp"
 #include "core/format.hpp"
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
@@ -433,10 +434,10 @@ public:
 
 		UINT index = 0;
 		IDXGIAdapter1 *adapter = nullptr;
-		while (factory->EnumAdapters1(index++, &adapter) != DXGI_ERROR_NOT_FOUND) {
+		while (factory->EnumAdapters1(index++, &adapter) == S_OK) {
 			if (!adapter) continue;
 			DXGI_ADAPTER_DESC1 description{};
-			adapter->GetDesc1(&description);
+			if (FAILED(adapter->GetDesc1(&description))) { adapter->Release(); continue; }
 			if (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
 				adapter->Release();
 				continue;
@@ -445,6 +446,7 @@ public:
 			gtop::GpuInfo info;
 			info.name = utf8(description.Description);
 			info.vendor = vendorName(description.VendorId);
+			info.architecture = gtop::gpu::architecture(info.vendor, info.name, description.DeviceId);
 			info.driver = "DXGI";
 			{
 				std::ostringstream pci;
@@ -458,7 +460,7 @@ public:
 				                 : gtop::i18n::Text::SourcePdh);
 
 			const auto usage = usageForAdapter(description.AdapterLuid, counters);
-			const bool haveEngineData = !counters.empty();
+			const bool haveEngineData = !usage.engineBusy.empty();
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelGpu),
 			     haveEngineData ? gtop::fmt::percent(usage.busy) : "N/A",

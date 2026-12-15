@@ -46,6 +46,7 @@ struct GpuInfo {
 	std::vector<ProcessRow> processes;
 	std::vector<Table> tables;
 	std::vector<std::string> notes;
+	std::string architecture; // GPU generation, independent of API/driver.
 };
 
 // Uma amostra completa de todos os dispositivos da máquina.

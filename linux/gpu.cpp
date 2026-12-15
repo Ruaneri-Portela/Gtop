@@ -1,4 +1,5 @@
 #include "core/api.hpp"
+#include "core/gpu_arch.hpp"
 #include "core/format.hpp"
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
@@ -533,7 +534,13 @@ std::string gpuFrequency(const GpuDevice &gpu) {
 		if (!value.empty()) return value + " MHz";
 		value = read(gpu.path / "gt/gt0/rps_cur_freq_mhz");
 		if (!value.empty()) return value + " MHz";
-		const double sclk = lastNumber(read(gpu.path / "pp_dpm_sclk"));
+		// AMD pp_dpm_sclk is multiline; only the starred current state is valid.
+		std::ifstream clocks(gpu.path / "pp_dpm_sclk");
+		std::string state;
+		double sclk = -1;
+		while (std::getline(clocks, state)) {
+			if (state.find('*') != std::string::npos) { sclk = lastNumber(state); break; }
+		}
 		if (sclk > 0) return gtop::fmt::mhz(sclk);
 	}
 	return {};
@@ -594,6 +601,9 @@ public:
 			info.driver = gpu.driver;
 			info.pci = gpu.pci;
 			info.technology = technologyFor(gpu);
+			unsigned deviceId = 0;
+			try { deviceId = static_cast<unsigned>(std::stoul(gpu.deviceId, nullptr, 16)); } catch (...) {}
+			info.architecture = gtop::gpu::architecture(info.vendor, info.name, deviceId);
 			bool hasTemperature = false;
 
 			if (!gpu.path.empty() && gpu.driver != "nvgpu") {
@@ -720,6 +730,14 @@ public:
 				collected.engineBusy.clear();
 			}
 			appendEngineTable(info, collected.engineBusy);
+			// DRM client engine deltas are not guaranteed full-device utilization.
+			if (std::none_of(info.metrics.begin(), info.metrics.end(), [](const gtop::Metric &m) {
+				return m.label == gtop::i18n::tr(gtop::i18n::Text::LabelGpu) && m.utilization >= 0;
+			}) && !collected.engineBusy.empty()) {
+				double peak = -1;
+				for (const auto &entry : collected.engineBusy) peak = std::max(peak, entry.second);
+				if (peak >= 0) info.metrics.push_back({"DRM client busy", gtop::fmt::percent(peak), peak});
+			}
 			if (!clients.empty() && !apiOnly)
 				info.processSource = gtop::i18n::tr(gtop::i18n::Text::SourceDrmFdinfo);
 			if (apiOnly)

@@ -54,6 +54,10 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(GtopGpuArchTest tests/gpu_arch.cpp)
+    target_link_libraries(GtopGpuArchTest PRIVATE gtop_tui)
+    add_test(NAME GpuArchitecture COMMAND GtopGpuArchTest)
+
     add_executable(GtopTuiTextTest tests/tui_text.cpp)
     target_link_libraries(GtopTuiTextTest PRIVATE gtop_tui)
     add_test(NAME TuiText COMMAND GtopTuiTextTest)

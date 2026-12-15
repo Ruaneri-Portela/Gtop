@@ -51,7 +51,7 @@ class GPUActivities {
 class GPU {
   public:
     struct PerformanceStatistics {
-        int64_t device_utilization;
+        int64_t device_utilization = -1;
 
         int64_t alloc_system_memory;
         int64_t allocated_pb_size;
@@ -59,10 +59,10 @@ class GPU {
         int64_t in_use_system_memory_driver;
         int64_t last_recovery_time;
         int64_t recovery_count;
-        int64_t renderer_utilization;
+        int64_t renderer_utilization = -1;
         int64_t split_scene_count;
         int64_t tiled_scene_bytes;
-        int64_t tiler_utilization;
+        int64_t tiler_utilization = -1;
 
         int64_t gpu_frequency;
         int64_t gpu_voltage;
@@ -115,6 +115,7 @@ class GPU {
     get_activities() const;
     const PerformanceStatistics &get_statistics() const;
     const std::string &get_name() const;
+    const std::string &get_driver() const { return driver; }
     const int64_t &get_core_count() const;
     uint32_t get_max_frequency() const { return max_freq; }
 

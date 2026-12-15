@@ -5,6 +5,7 @@
 #include "smc.hpp"
 
 #include "core/api.hpp"
+#include "core/gpu_arch.hpp"
 #include "core/format.hpp"
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
@@ -119,7 +120,7 @@ public:
 
 		bool firstGpu = true;
 		for (auto &gpu : gpus) {
-			gpu.refresh();
+			if (!gpu.refresh()) continue;
 			const auto &stats = gpu.get_statistics();
 			const auto &activities = gpu.get_activities();
 
@@ -127,8 +128,11 @@ public:
 			info.name = gpu.get_name();
 			if (gpu.get_core_count() > 0)
 				info.name += " (" + std::to_string(gpu.get_core_count()) + " cores)";
-			info.vendor = "Apple";
-			info.driver = "IOKit / AGX";
+			info.vendor = gtop::gpu::vendor(info.name + " " + gpu.get_driver());
+			if (info.vendor.empty()) info.vendor = "Unknown";
+			info.architecture = gtop::gpu::architecture(info.vendor, info.name + " " + gpu.get_driver());
+			const bool appleGpu = info.vendor == "Apple";
+			info.driver = "IOKit / " + gpu.get_driver();
 			info.technology = "Metal / IOAccelerator";
 			info.processSource = gtop::i18n::tr(gtop::i18n::Text::SourceIogpu);
 
@@ -139,6 +143,7 @@ public:
 				{gtop::i18n::tr(gtop::i18n::Text::LabelDevice),
 			     gtop::fmt::percent(static_cast<double>(stats.device_utilization)),
 				 utilization(stats.device_utilization)});
+			if (appleGpu) {
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelRenderer),
 			     gtop::fmt::percent(static_cast<double>(stats.renderer_utilization)),
@@ -202,6 +207,7 @@ public:
 				{gtop::i18n::tr(gtop::i18n::Text::LabelRecoveries),
 			     std::to_string(stats.recovery_count)});
 
+			} // Apple-only IOReport/SMC/unified-memory telemetry
 			using ActivityEntry =
 				std::pair<const pid_t, std::tuple<GPUActivities, uint64_t, double>>;
 			std::vector<const ActivityEntry *> sorted;

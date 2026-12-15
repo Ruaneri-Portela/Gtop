@@ -512,6 +512,7 @@ std::vector<std::string> Renderer::gpuPanel(const GpuInfo &gpu, size_t index,
 		first = false;
 	};
 	addPart(gpu.vendor, theme::Role::Value);
+	addPart(gpu.architecture, theme::Role::Accent);
 	addPart(gpu.driver, theme::Role::Value);
 	if (!gpu.pci.empty() && gpu.pci != "N/A" && gpu.pci != "[N/A]" &&
 	    (gpu.pci.find(':') != std::string::npos ||

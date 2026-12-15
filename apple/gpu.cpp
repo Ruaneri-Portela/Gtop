@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <utility>
 #include "energy.hpp"
+#include "core/gpu_arch.hpp"
 #include "gpu.hpp"
 #include "iokit.hpp"
 
@@ -399,11 +400,12 @@ GPU::GPU(io_object_t ioAccelerator) {
         CFRelease(coreCountRef);
     }
 
-    io_service_class_interator("AppleARMIODevice",apple_arm_io_device_interator_callback, this);
+    const bool apple = gtop::gpu::vendor(name + " " + driver) == "Apple";
+    if (apple) io_service_class_interator("AppleARMIODevice",apple_arm_io_device_interator_callback, this);
 
     lookup(ioAccelerator);
 
-    if (IOReport::lib_handle) {
+    if (apple && IOReport::lib_handle) {
         //? Open the channels
         CFStringRef gpu_stats_group = CFStringCreateWithCString(kCFAllocatorDefault, "GPU Stats", kCFStringEncodingUTF8);
         CFDictionaryRef gpu_stats_channels = IOReport::CopyChannelsInGroup(gpu_stats_group, nullptr, 0, 0, 0);
