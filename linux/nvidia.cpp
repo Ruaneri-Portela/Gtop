@@ -17,6 +17,7 @@ struct NvidiaDevice {
 	std::string utilization, memoryUsed, memoryTotal, temperature, clock;
 	std::string memoryUtilization, encoderUtilization, decoderUtilization;
 	std::string powerDraw, powerLimit, memoryClock, fan, pcieGeneration, pcieWidth;
+	std::string maxClock, maxMemoryClock;
 };
 struct PmonProcess {
 	std::string index, pid, sm, fb, name, encoder, decoder;
@@ -119,6 +120,17 @@ void refreshNvidiaData() {
 		                            field(12), field(13), field(14), field(15),
 		                            field(16), field(17), field(18)});
 	}
+	// Query optional clock limits separately: unsupported fields must not break live discovery.
+	if (!snapshot.devices.empty()) {
+		std::istringstream limits(command("nvidia-smi --query-gpu=uuid,clocks.max.graphics,clocks.max.memory --format=csv,noheader,nounits 2>/dev/null"));
+		while (std::getline(limits, row)) {
+			const auto fields = csv(row);
+			if (fields.size() != 3) continue;
+			for (auto &device : snapshot.devices) if (device.uuid == fields[0]) {
+				device.maxClock = fields[1]; device.maxMemoryClock = fields[2];
+			}
+		}
+	}
 	std::istringstream apps(command(
 		"nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null"));
 	while (std::getline(apps, row)) snapshot.computeApps.push_back(csv(row));
@@ -187,6 +199,10 @@ void nvidiaMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
 	if (clock > 0)
 		metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelClock),
 		                   gtop::fmt::mhz(clock)});
+	const double maxClock = gtop::fmt::parsePercent(device->maxClock);
+	if (maxClock > 0) metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMaxClock), gtop::fmt::mhz(maxClock)});
+	const double maxMemoryClock = gtop::fmt::parsePercent(device->maxMemoryClock);
+	if (maxMemoryClock > 0) metrics.push_back({"Max mem clock", gtop::fmt::mhz(maxMemoryClock)});
 	const double memoryClock = gtop::fmt::parsePercent(device->memoryClock);
 	if (memoryClock > 0)
 		metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemClock),

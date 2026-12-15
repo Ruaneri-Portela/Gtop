@@ -629,6 +629,11 @@ public:
 				const gtop::win::LevelZeroReading *reading =
 					intelCount == 1 && levelZeroReadings.size() == 1 ? &levelZeroReadings.front() : nullptr;
 				if (reading) {
+					if (reading->maxClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMaxClock), gtop::fmt::mhz(reading->maxClockMHz)});
+					if (reading->memoryClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), gtop::fmt::mhz(reading->memoryClockMHz)});
+					if (reading->maxMemoryClockMHz > 0) info.metrics.push_back({"Max mem clock", gtop::fmt::mhz(reading->maxMemoryClockMHz)});
+					if (reading->memoryTemperatureC > 0) info.metrics.push_back({"Memory temp", gtop::fmt::celsius(reading->memoryTemperatureC)});
+					if (reading->voltageV > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelVoltage), gtop::fmt::fixed(reading->voltageV, 3) + " V"});
 					info.metrics.push_back(
 						{gtop::i18n::tr(gtop::i18n::Text::LabelClock),
 					     reading->clockMHz > 0 ? gtop::fmt::mhz(reading->clockMHz)

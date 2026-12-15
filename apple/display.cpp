@@ -120,7 +120,7 @@ public:
 		for (auto &gpu : gpus)
 			if (gpu.refresh()) refreshed.insert(&gpu);
 		for (auto &gpu : gpus)
-			for (const auto &entry : gpu.get_activities())
+			if (refreshed.count(&gpu)) for (const auto &entry : gpu.get_activities())
 				knownPids.insert(entry.first);
 		const auto &apiProcesses = apiScanner_.refresh(knownPids);
 

@@ -8,6 +8,8 @@ namespace gtop::win {
 // Telemetria obtida do Sysman do Level Zero (Intel), quando o driver expõe.
 struct LevelZeroReading {
 	double clockMHz = -1;
+	double maxClockMHz = -1, memoryClockMHz = -1, maxMemoryClockMHz = -1;
+	double memoryTemperatureC = -1, voltageV = -1;
 	double temperatureC = -1;
 	double powerW = -1;
 };

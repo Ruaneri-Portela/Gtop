@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <map>
 #include <utility>
 #include <vector>
@@ -25,6 +26,28 @@ struct FrequencyState {
 };
 static_assert(sizeof(FrequencyState) == 64, "zes_freq_state_t layout");
 
+// Layout from Level Zero zes_api.h (ze_bool_t is uint8_t).
+struct FrequencyProperties {
+	uint32_t stype;
+	void *pNext;
+	uint32_t type;
+	uint8_t onSubdevice;
+	uint32_t subdeviceId;
+	uint8_t canControl, isThrottleEventSupported;
+	double min, max;
+};
+struct TemperatureProperties {
+	uint32_t stype;
+	void *pNext;
+	uint32_t type;
+	uint8_t onSubdevice;
+	uint32_t subdeviceId;
+	double maxTemperature;
+	uint8_t isCriticalTempSupported, isThreshold1Supported, isThreshold2Supported;
+};
+static_assert(sizeof(FrequencyProperties) == 48 && sizeof(TemperatureProperties) == 48,
+              "Sysman properties ABI (64-bit)");
+
 struct PowerEnergyCounter {
 	uint64_t energy;
 	uint64_t timestamp;
@@ -39,6 +62,8 @@ using DriverGetFn = int (*)(uint32_t *, void **);
 using DeviceGetFn = int (*)(void *, uint32_t *, void **);
 using EnumFn = int (*)(void *, uint32_t *, void **);
 using FrequencyStateFn = int (*)(void *, FrequencyState *);
+using FrequencyPropertiesFn = int (*)(void *, FrequencyProperties *);
+using TemperaturePropertiesFn = int (*)(void *, TemperatureProperties *);
 using PowerEnergyFn = int (*)(void *, PowerEnergyCounter *);
 using TemperatureStateFn = int (*)(void *, double *);
 
@@ -50,6 +75,8 @@ struct Api {
 	DeviceGetFn deviceGet = nullptr;
 	EnumFn enumFrequency = nullptr;
 	FrequencyStateFn frequencyState = nullptr;
+	FrequencyPropertiesFn frequencyProperties = nullptr;
+	TemperaturePropertiesFn temperatureProperties = nullptr;
 	EnumFn enumPower = nullptr;
 	PowerEnergyFn powerEnergy = nullptr;
 	EnumFn enumTemperature = nullptr;
@@ -74,6 +101,8 @@ const Api &api() {
 			resolve<EnumFn>(result.library, "zesDeviceEnumFrequencyDomains");
 		result.frequencyState =
 			resolve<FrequencyStateFn>(result.library, "zesFrequencyGetState");
+		result.frequencyProperties = resolve<FrequencyPropertiesFn>(result.library, "zesFrequencyGetProperties");
+		result.temperatureProperties = resolve<TemperaturePropertiesFn>(result.library, "zesTemperatureGetProperties");
 		result.enumPower =
 			resolve<EnumFn>(result.library, "zesDeviceEnumPowerDomains");
 		result.powerEnergy =
@@ -172,16 +201,27 @@ std::vector<LevelZeroReading> LevelZeroQuery::read() {
 			if (!levelZero.frequencyState ||
 			    levelZero.frequencyState(handle, &state) != 0)
 				continue;
-			if (state.actual > 0)
-				reading.clockMHz = std::max(reading.clockMHz, state.actual);
+			FrequencyProperties props{}; props.stype = 0x9;
+			if (!levelZero.frequencyProperties || levelZero.frequencyProperties(handle, &props) != 0) continue;
+			if (props.type == 0) {
+				if (std::isfinite(state.actual) && state.actual > 0) reading.clockMHz = std::max(reading.clockMHz, state.actual);
+				if (std::isfinite(props.max) && props.max > 0) reading.maxClockMHz = std::max(reading.maxClockMHz, props.max);
+				if (std::isfinite(state.currentVoltage) && state.currentVoltage > 0) reading.voltageV = std::max(reading.voltageV, state.currentVoltage);
+			} else if (props.type == 1) {
+				if (std::isfinite(state.actual) && state.actual > 0) reading.memoryClockMHz = std::max(reading.memoryClockMHz, state.actual);
+				if (std::isfinite(props.max) && props.max > 0) reading.maxMemoryClockMHz = std::max(reading.maxMemoryClockMHz, props.max);
+			}
 		}
 		for (void *handle : handles.temperature) {
 			double value = 0;
 			if (!levelZero.temperatureState ||
 			    levelZero.temperatureState(handle, &value) != 0)
 				continue;
-			if (value > 0)
-				reading.temperatureC = std::max(reading.temperatureC, value);
+			TemperatureProperties props{}; props.stype = 0x14;
+			if (!std::isfinite(value) || value <= 0 || value > 150 ||
+			    !levelZero.temperatureProperties || levelZero.temperatureProperties(handle, &props) != 0) continue;
+			if (props.type == 1) reading.temperatureC = std::max(reading.temperatureC, value);
+			else if (props.type == 2) reading.memoryTemperatureC = std::max(reading.memoryTemperatureC, value);
 		}
 		for (void *handle : handles.power) {
 			PowerEnergyCounter counter{};

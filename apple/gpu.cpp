@@ -223,7 +223,7 @@ bool GPU::children_iterator_callback(io_object_t object, void *data) {
 
     self->actual_gpu_internal_time += total_usage;
 
-    self->actual_activities.insert_or_assign(new_activity.proc,std::make_tuple(std::move(new_activity), total_usage, 0));
+    self->actual_activities.insert_or_assign(new_activity.proc,std::make_tuple(std::move(new_activity), total_usage, -1.0));
 
     return true;
 }
@@ -293,7 +293,8 @@ bool GPU::apple_arm_io_device_interator_callback(io_object_t device, void *data)
 //? With some estimate of GPU usage already in class, we calculate and normalize
 //? GPU time by its usage, comparing the current input with the previous one.
 void GPU::lookup_process_percentage() {
-    int64_t delta_gpu_internal_time = actual_gpu_internal_time - last_gpu_internal_time;
+    const uint64_t delta_gpu_internal_time = actual_gpu_internal_time >= last_gpu_internal_time ?
+        actual_gpu_internal_time - last_gpu_internal_time : 0;
 
     std::chrono::nanoseconds actual_gpu_elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
 
@@ -301,7 +302,7 @@ void GPU::lookup_process_percentage() {
 
     if (!last_activities.empty() and delta_gpu_internal_time > 0 && statistics.device_utilization >= 0) {
         double denom = static_cast<double>(delta_gpu_internal_time);
-        double maxUtil = static_cast<double>(statistics.device_utilization);
+        double maxUtil = std::clamp(static_cast<double>(statistics.device_utilization), 0.0, 100.0);
 
         for (auto &[pid, currTuple] : actual_activities) {
             auto &totalTime = std::get<1>(currTuple);
@@ -316,9 +317,8 @@ void GPU::lookup_process_percentage() {
 
             uint64_t deltaGpuTime = (totalTime >= prev_total_time) ? (totalTime - prev_total_time) : 0;
 
-            if (deltaGpuTime == 0) {
-                continue;
-            }
+            if (totalTime < prev_total_time) continue;
+            if (deltaGpuTime == 0) { target_percentage = 0.0; continue; }
 
             double relative = static_cast<double>(deltaGpuTime) / denom;
 
