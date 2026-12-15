@@ -11,6 +11,7 @@
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
 #include "levelzero.hpp"
+#include "adl.hpp"
 #include "nvml.hpp"
 
 #include <algorithm>
@@ -432,6 +433,18 @@ public:
 			return sample;
 		}
 
+		// ADL reports PCI identity, not DXGI LUID; avoid ambiguous same-model boards.
+		std::map<std::pair<UINT, UINT>, unsigned> amdCounts;
+		for (UINT i = 0;; ++i) {
+			IDXGIAdapter1 *candidate = nullptr;
+			if (factory->EnumAdapters1(i, &candidate) != S_OK) break;
+			if (!candidate) continue;
+			DXGI_ADAPTER_DESC1 desc{};
+			if (SUCCEEDED(candidate->GetDesc1(&desc)) && desc.VendorId == 0x1002 &&
+			    !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+				++amdCounts[{desc.DeviceId, desc.SubSysId}];
+			candidate->Release();
+		}
 		UINT index = 0;
 		IDXGIAdapter1 *adapter = nullptr;
 		while (factory->EnumAdapters1(index++, &adapter) == S_OK) {
@@ -574,6 +587,34 @@ public:
 				}
 			}
 
+			if (description.VendorId == 0x1002 &&
+			    amdCounts[{description.DeviceId, description.SubSysId}] == 1) {
+				const auto amd = adl_.read(description.DeviceId, description.SubSysId);
+				if (amd.available()) {
+					info.driver += " / ADL";
+					if (!haveEngineData && amd.busy >= 0) {
+						info.metrics.front().value = gtop::fmt::percent(amd.busy);
+						info.metrics.front().utilization = amd.busy;
+					}
+					const auto add = [&](const std::string &label, double value, auto format) {
+						if (value >= 0) info.metrics.push_back({label, format(value)});
+					};
+					const auto mhz = [](double v) { return gtop::fmt::mhz(v); };
+					const auto temp = [](double v) { return gtop::fmt::celsius(v); };
+					const auto watts = [](double v) { return gtop::fmt::watts(v); };
+					add(gtop::i18n::tr(gtop::i18n::Text::LabelClock), amd.clock, mhz);
+					add(gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), amd.memoryClock, mhz);
+					add(gtop::i18n::tr(gtop::i18n::Text::LabelTemp), amd.temperature, temp);
+					add("Hotspot", amd.hotspot, temp);
+					add("Board power", amd.boardPower, watts);
+					add("ASIC power", amd.asicPower, watts);
+					add(gtop::i18n::tr(gtop::i18n::Text::LabelFan), amd.fanRpm,
+						[](double v) { return gtop::fmt::fixed(v, 0) + " RPM"; });
+					if (amd.memoryBusy >= 0)
+						info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemBus),
+							gtop::fmt::percent(amd.memoryBusy), amd.memoryBusy});
+				}
+			}
 			if (description.VendorId == 0x8086) {
 				const gtop::win::LevelZeroReading *reading =
 					intelOrdinal < levelZeroReadings.size() ? &levelZeroReadings[intelOrdinal]
@@ -706,6 +747,7 @@ public:
 private:
 	GpuPdhQuery pdh_;
 	gtop::win::LevelZeroQuery levelZero_;
+	gtop::win::AdlQuery adl_;
 };
 
 } // namespace

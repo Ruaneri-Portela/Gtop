@@ -9,6 +9,8 @@ int main() {
     require(architecture("Intel", "Unknown", 0x46a6) == "Xe-LP", "PCI Xe-LP");
     require(architecture("NVIDIA", "GeForce RTX 3050 Laptop GPU") == "Ampere", "Ampere");
     require(architecture("NVIDIA", "GeForce RTX 5090") == "Blackwell", "Blackwell");
+    require(architecture("NVIDIA", "Quadro RTX 5000").empty(), "Turing not Blackwell");
+    require(architecture("NVIDIA", "RTX 3000 Ada Generation").empty(), "Ada not Ampere");
     require(architecture("AMD", "Radeon HD 6700M") == "TeraScale2", "VLIW5");
     require(architecture("AMD", "Unknown", 0x6740) == "TeraScale2", "PCI legacy AMD");
     require(architecture("AMD", "Radeon HD 6970 Cayman").empty(), "VLIW4 is not VLIW5");

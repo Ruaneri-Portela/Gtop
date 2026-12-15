@@ -21,10 +21,13 @@ não são atribuídos processos ou porcentagens fictícias a esses dispositivos.
 |---|---|---|---|
 | Xe-LP | DXGI/PDH, Level Zero se disponível | i915/xe, DRM/hwmon | apenas driver compatível |
 | Ampere / Blackwell | DXGI/PDH, NVML | DRM, NVML/nvidia-smi | sem driver moderno nativo |
-| TeraScale2 | DXGI/PDH quando WDDM suporta; OpenCL legado | radeon, hwmon, OpenCL legado | IOKit/OpenCL em Macs Intel e versões compatíveis |
-| RDNA2 | DXGI/PDH | amdgpu, fdinfo/hwmon | modelos suportados pelo driver Apple em Macs Intel |
+| TeraScale2 | DXGI/PDH quando WDDM suporta; ADL Overdrive 5 e OpenCL legado | radeon, hwmon, OpenCL legado | IOKit/OpenCL em Macs Intel e versões compatíveis |
+| RDNA2 | DXGI/PDH e ADL PMLog | amdgpu, fdinfo/hwmon | modelos suportados pelo driver Apple em Macs Intel |
 | G16 | sem driver nativo | apenas driver disponível | IOKit, AGX, IOReport/SMC/CLPC |
 
+No Windows, ADL é carregada dinamicamente, sem SDK e somente para leitura.
+Sensores são associados por identidade PCI inequívoca; placas idênticas sem
+identificação suficiente mantêm apenas métricas DXGI/PDH.
 Sem driver/contador exposto, métricas ficam indisponíveis. A presença de
 OpenCL não comprova compatibilidade com o EP nem mede atividade de kernels.
 

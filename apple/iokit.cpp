@@ -97,7 +97,7 @@ namespace IOReport {
 // type is not verified, so make sure it is of the type called
 
 std::optional<std::string> safe_cfstring_to_std_string(CFStringRef string_ref) {
-    if (not string_ref) {
+    if (!string_ref || CFGetTypeID(string_ref) != CFStringGetTypeID()) {
         return std::nullopt;
     }
 
@@ -114,7 +114,7 @@ std::optional<std::string> safe_cfstring_to_std_string(CFStringRef string_ref) {
 }
 
 std::optional<int64_t> safe_cfnumber_to_int64(CFNumberRef number_ref) {
-    if (not number_ref) { 
+    if (!number_ref || CFGetTypeID(number_ref) != CFNumberGetTypeID()) { 
         return std::nullopt;
     }
 

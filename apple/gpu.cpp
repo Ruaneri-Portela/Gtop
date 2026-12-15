@@ -379,10 +379,20 @@ GPU::GPU(io_object_t ioAccelerator) {
         
     io_path = std::string(path);
 
-    CFStringRef nameRef = static_cast<CFStringRef>(IORegistryEntryCreateCFProperty(ioAccelerator, CFSTR("model"), kCFAllocatorDefault, 0));
-
+    CFTypeRef nameRef = IORegistryEntryCreateCFProperty(ioAccelerator, CFSTR("model"), kCFAllocatorDefault, 0);
     if (nameRef) {
-        name = safe_cfstring_to_std_string(nameRef).value_or("Undefined");
+        if (CFGetTypeID(nameRef) == CFStringGetTypeID())
+            name = safe_cfstring_to_std_string(static_cast<CFStringRef>(nameRef)).value_or("Undefined");
+        else if (CFGetTypeID(nameRef) == CFDataGetTypeID()) {
+            const auto data = static_cast<CFDataRef>(nameRef);
+            const auto bytes = CFDataGetBytePtr(data);
+            const auto length = CFDataGetLength(data);
+            if (bytes && length > 0 && length <= 4096) {
+                name.assign(reinterpret_cast<const char *>(bytes), static_cast<size_t>(length));
+                const auto end = name.find('\0');
+                if (end != std::string::npos) name.resize(end);
+            }
+        }
         CFRelease(nameRef);
     }
 
@@ -621,7 +631,7 @@ bool GPU::refresh() {
 
     //? IOReport não publica temperatura utilizável neste Mac; IOHID é o
     //? último recurso (o SMC é consultado pelo provedor de plataforma).
-    if (statistics.temp_c <= 0.0) {
+    if (gtop::gpu::vendor(name + " " + driver) == "Apple" && statistics.temp_c <= 0.0) {
         statistics.temp_c = get_gpu_temperature();
     }
 

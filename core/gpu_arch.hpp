@@ -36,10 +36,10 @@ inline std::string architecture(const std::string &maker, const std::string &mod
             device == 0x46a8 || device == 0x46a3 || device == 0x4905 ||
             device == 0x4909) return "Xe-LP";
     } else if (v == "NVIDIA") {
-        if (any(n, {"ampere", "rtx 30", "rtx a2000", "rtx a4000", "rtx a4500",
+        if (any(n, {"ampere", "geforce rtx 30", "rtx a2000", "rtx a4000", "rtx a4500",
                     "rtx a5000", "rtx a5500", "rtx a6000", "a100", "a10 ", "a30", "a40",
                     "ga10", "ga100", "jetson orin"}) || device == 0x25a2) return "Ampere";
-        if (any(n, {"blackwell", "rtx 50", "gb10", "gb20", "b100", "b200"}))
+        if (any(n, {"blackwell", "geforce rtx 50", "gb10", "gb20", "b100", "b200"}))
             return "Blackwell";
     } else if (v == "AMD") {
         if (any(n, {"terascale2", "terascale 2", "turks", "whistler", "barts", "cypress", "juniper", "redwood", "cedar", "radeon hd 5", "radeon hd 63", "radeon hd 64", "radeon hd 65", "radeon hd 66", "radeon hd 67", "radeon hd 68"}) ||
