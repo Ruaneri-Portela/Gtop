@@ -255,7 +255,7 @@ public:
 				row.usage = percentage;
 				row.api = gtop::api::canonicalList(joinApis(activity));
 				row.engines = "N/A";
-				row.memory = processMemory(pid);
+				row.memory = "N/A"; // process RSS is CPU memory, not GPU allocation
 				info.processes.push_back(std::move(row));
 			}
 
@@ -287,7 +287,7 @@ public:
 					row.name = entry->name;
 					row.api = entry->apis;
 					row.engines = "N/A";
-					row.memory = processMemory(entry->pid);
+					row.memory = "N/A"; // API loading does not prove GPU allocation
 					row.gpu = "N/A";
 					row.usage = -1.0;
 					info.processes.push_back(std::move(row));

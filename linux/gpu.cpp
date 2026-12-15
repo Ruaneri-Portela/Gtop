@@ -38,6 +38,8 @@ struct Client {
 	uint64_t engineNs = 0;
 	std::map<std::string, uint64_t> engineTime;
 	std::map<std::string, double> engineBusy;
+	std::map<std::string, uint64_t> engineCapacity, cycles, totalCycles;
+	std::map<std::string, double> resident, allocated, legacyMemory;
 	Clock::time_point sampled = Clock::now();
 };
 using Clients = std::map<std::string, Client>;
@@ -45,8 +47,6 @@ using Clients = std::map<std::string, Client>;
 struct CollectResult {
 	Clients clients;
 	std::map<std::string, double> engineBusy;
-	std::map<std::string, uint64_t> engineCapacity, cycles, totalCycles;
-	std::map<std::string, double> resident, allocated, legacyMemory;
 };
 
 std::string read(const fs::path &p) {
@@ -294,9 +294,12 @@ CollectResult collect(const GpuDevice &gpu) {
 		std::ifstream comm(p->path() / "comm");
 		std::string name;
 		std::getline(comm, name);
-		for (fs::directory_iterator fd(p->path() / "fd", ec), fend; fd != fend;
-		     fd.increment(ec)) {
-			const auto target = fs::read_symlink(fd->path(), ec);
+		std::error_code fdError;
+		for (fs::directory_iterator fd(p->path() / "fd", fdError), fend; fd != fend;
+		     fd.increment(fdError)) {
+			std::error_code linkError;
+			const auto target = fs::read_symlink(fd->path(), linkError);
+			if (linkError) continue;
 			if (target.parent_path() != "/dev/dri") continue;
 			bool nodeMatches = !gpu.cardPath.empty() && target.filename() == gpu.cardPath.filename();
 			if (!nodeMatches && gpu.cardPath.empty()) nodeMatches = target.filename() == gpu.path.parent_path().filename();
@@ -351,7 +354,7 @@ CollectResult collect(const GpuDevice &gpu) {
 				// be summed together. The chosen figure is per-client, not VRAM.
 				auto memory = [&](const char *prefix, std::map<std::string,double> &regions) {
 					const std::string pre(prefix);
-					if (key.rfind(pre, 0) != 0 || key == "drm-total-cycles-" || key.rfind("drm-total-cycles-", 0) == 0) return;
+					if (key.rfind(pre, 0) != 0 || key.rfind("drm-total-cycles-", 0) == 0) return;
 					const auto v = unsignedValue();
 					if (!v) return;
 					const double divisor = unit == "KiB" ? 1024.0 : unit == "MiB" ? 1.0 :

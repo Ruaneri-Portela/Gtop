@@ -107,8 +107,11 @@ void pmuMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
 	const auto root = pmuRoot(gpu);
 	if (root.empty()) return;
 	static std::map<std::string, std::map<std::string, std::unique_ptr<PerfCounter>>> cache;
+	static std::map<std::string, std::chrono::steady_clock::time_point> lastAttempt;
 	auto &counters = cache[gpu.pci];
-	if (counters.empty()) {
+	const auto now = std::chrono::steady_clock::now();
+	if (counters.empty() && (lastAttempt.count(gpu.pci) == 0 || now - lastAttempt[gpu.pci] > std::chrono::seconds(30))) {
+		lastAttempt[gpu.pci] = now;
 		const auto type = readCounter(root / "type");
 		if (type < 0 || type > UINT32_MAX) return;
 		int cpu = 0;
@@ -143,7 +146,7 @@ void pmuMetrics(const GpuDevice &gpu, std::vector<gtop::Metric> &metrics) {
 	const auto label = gtop::i18n::tr(gtop::i18n::Text::LabelGpu);
 	if (peak >= 0 && std::none_of(metrics.begin(), metrics.end(), [&](const gtop::Metric &m) {
 		return m.label == label && m.utilization >= 0;
-	})) metrics.push_back({label, gtop::fmt::percent(peak), peak});
+	})) metrics.push_back({"PMU engine peak", gtop::fmt::percent(peak), peak});
 }
 } // namespace
 
