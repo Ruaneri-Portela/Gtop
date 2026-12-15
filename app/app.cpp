@@ -198,9 +198,10 @@ int run(const Options &options) {
 		const auto now = std::chrono::steady_clock::now();
 		if (forceSample || (!paused && now >= nextSample)) {
 			// Preserve identity rather than row position when providers reorder adapters/processes.
-			std::string gpuPci, gpuName, gpuVendor, pid;
+			std::string gpuPci, gpuName, gpuVendor, gpuId, pid;
 			if (selectedGpu < sample.gpus.size()) {
 				const auto &gpu = sample.gpus[selectedGpu];
+				gpuId = gpu.adapterId;
 				gpuPci = gpu.pci;
 				gpuName = gpu.name;
 				gpuVendor = gpu.vendor;
@@ -210,6 +211,7 @@ int run(const Options &options) {
 			sample = collectSample();
 			const auto match = std::find_if(sample.gpus.begin(), sample.gpus.end(),
 				[&](const GpuInfo &gpu) {
+					if (!gpuId.empty()) return gpu.adapterId == gpuId;
 					return gpu.name == gpuName && gpu.vendor == gpuVendor &&
 					       gpu.pci == gpuPci;
 				});

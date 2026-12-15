@@ -139,7 +139,7 @@ void integrateOpenCl(Sample &sample, const std::vector<OpenClDevice> &devices) {
             g.name = d.name; g.vendor = d.vendor;
             g.architecture = d.architecture; g.driver = d.driver;
             g.technology = "OpenCL";
-            g.pci = "OpenCL:" + d.vendor + ":" + d.name;
+            g.adapterId = "OpenCL:" + d.vendor + ":" + d.name;
             g.notes.push_back("OpenCL discovery only; live GPU utilization and per-process telemetry N/A");
             sample.gpus.push_back(std::move(g));
             gpu = &sample.gpus.back();

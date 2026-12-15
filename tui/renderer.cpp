@@ -19,7 +19,7 @@ namespace {
 using Lines = std::vector<std::string>;
 
 std::string historyKey(const GpuInfo &gpu) {
-	return gpu.vendor + "\x1f" + gpu.name + "\x1f" + gpu.pci;
+	return gpu.adapterId.empty() ? gpu.vendor + "\x1f" + gpu.name + "\x1f" + gpu.pci : gpu.adapterId;
 }
 
 struct Seg {

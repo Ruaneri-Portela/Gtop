@@ -116,6 +116,7 @@ class GPU {
     const PerformanceStatistics &get_statistics() const;
     const std::string &get_name() const;
     const std::string &get_driver() const { return driver; }
+    const std::string &get_io_path() const { return io_path; }
     const int64_t &get_core_count() const;
     uint32_t get_max_frequency() const { return max_freq; }
 

@@ -133,6 +133,7 @@ public:
 			info.architecture = gtop::gpu::architecture(info.vendor, info.name + " " + gpu.get_driver());
 			const bool appleGpu = info.vendor == "Apple";
 			info.driver = "IOKit / " + gpu.get_driver();
+			if (!gpu.get_io_path().empty()) info.adapterId = "IOKit:" + gpu.get_io_path();
 			info.technology = "Metal / IOAccelerator";
 			info.processSource = gtop::i18n::tr(gtop::i18n::Text::SourceIogpu);
 

@@ -600,6 +600,7 @@ public:
 			info.vendor = gpu.vendor;
 			info.driver = gpu.driver;
 			info.pci = gpu.pci;
+			if (!gpu.pci.empty()) info.adapterId = "Linux:" + gpu.pci;
 			info.technology = technologyFor(gpu);
 			unsigned deviceId = 0;
 			try { deviceId = static_cast<unsigned>(std::stoul(gpu.deviceId, nullptr, 16)); } catch (...) {}

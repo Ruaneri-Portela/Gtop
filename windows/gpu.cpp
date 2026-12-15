@@ -394,21 +394,23 @@ int enginePriority(const std::string &engine) {
 
 const gtop::win::NvmlDevice *matchNvml(
 	const std::vector<gtop::win::NvmlDevice> &devices,
-                                const std::string &adapterName, size_t ordinal) {
+                                const std::string &adapterName) {
 	auto lowered = [](std::string value) {
 		std::transform(value.begin(), value.end(), value.begin(),
 		               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 		return value;
 	};
 	const std::string wanted = lowered(adapterName);
+	const gtop::win::NvmlDevice *match = nullptr;
 	for (const auto &device : devices) {
 		const std::string candidate = lowered(device.name);
 		if (candidate.empty()) continue;
-		if (wanted.find(candidate) != std::string::npos ||
-		    candidate.find(wanted) != std::string::npos)
-			return &device;
+		if (wanted == candidate) {
+			if (match) return nullptr;
+			match = &device;
+		}
 	}
-	return ordinal < devices.size() ? &devices[ordinal] : nullptr;
+	return match;
 }
 
 class WindowsProvider final : public gtop::GpuProvider {
@@ -421,8 +423,7 @@ public:
 		const auto names = processNames();
 		const auto nvmlDevices = gtop::win::queryNvml();
 		const auto levelZeroReadings = levelZero_.read();
-		size_t nvidiaOrdinal = 0;
-		size_t intelOrdinal = 0;
+		size_t intelCount = 0;
 
 		IDXGIFactory1 *factory = nullptr;
 		const HRESULT result =
@@ -435,14 +436,17 @@ public:
 
 		// ADL reports PCI identity, not DXGI LUID; avoid ambiguous same-model boards.
 		std::map<std::pair<UINT, UINT>, unsigned> amdCounts;
+		std::map<std::string, unsigned> nvidiaNames;
 		for (UINT i = 0;; ++i) {
 			IDXGIAdapter1 *candidate = nullptr;
 			if (factory->EnumAdapters1(i, &candidate) != S_OK) break;
 			if (!candidate) continue;
 			DXGI_ADAPTER_DESC1 desc{};
-			if (SUCCEEDED(candidate->GetDesc1(&desc)) && desc.VendorId == 0x1002 &&
-			    !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
-				++amdCounts[{desc.DeviceId, desc.SubSysId}];
+			if (SUCCEEDED(candidate->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+				if (desc.VendorId == 0x1002) ++amdCounts[{desc.DeviceId, desc.SubSysId}];
+				if (desc.VendorId == 0x10de) ++nvidiaNames[gtop::gpu::lower(utf8(desc.Description))];
+				if (desc.VendorId == 0x8086) ++intelCount;
+			}
 			candidate->Release();
 		}
 		UINT index = 0;
@@ -480,6 +484,7 @@ public:
 			     haveEngineData ? usage.busy : -1.0});
 
 			const std::wstring adapterKey = luidKey(description.AdapterLuid);
+			info.adapterId = "DXGI:" + utf8(adapterKey);
 			const auto processMemory = reading.processMemoryMiB.find(adapterKey);
 			const auto dedicated = reading.memoryMiB.find(adapterKey);
 			const auto shared = reading.sharedMemoryMiB.find(adapterKey);
@@ -527,7 +532,8 @@ public:
 			}
 
 			if (description.VendorId == 0x10de) {
-				const auto *nvml = matchNvml(nvmlDevices, info.name, nvidiaOrdinal++);
+				const auto *nvml = nvidiaNames[gtop::gpu::lower(info.name)] == 1 ?
+					matchNvml(nvmlDevices, info.name) : nullptr;
 				if (nvml) {
 					if (nvml->encoderUtilization >= 0)
 						info.metrics.push_back(
@@ -617,9 +623,7 @@ public:
 			}
 			if (description.VendorId == 0x8086) {
 				const gtop::win::LevelZeroReading *reading =
-					intelOrdinal < levelZeroReadings.size() ? &levelZeroReadings[intelOrdinal]
-					                                       : nullptr;
-				++intelOrdinal;
+					intelCount == 1 && levelZeroReadings.size() == 1 ? &levelZeroReadings.front() : nullptr;
 				if (reading) {
 					info.metrics.push_back(
 						{gtop::i18n::tr(gtop::i18n::Text::LabelClock),

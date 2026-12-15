@@ -47,6 +47,7 @@ struct GpuInfo {
 	std::vector<Table> tables;
 	std::vector<std::string> notes;
 	std::string architecture; // GPU generation, independent of API/driver.
+	std::string adapterId; // Stable native adapter identity, not merely model/device ID.
 };
 
 // Uma amostra completa de todos os dispositivos da máquina.
