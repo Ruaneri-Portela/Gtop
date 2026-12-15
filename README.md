@@ -5,6 +5,29 @@ Windows, Linux e macOS. A interface é centralizada em uma coluna de leitura,
 adapta o layout à largura/altura do terminal e permite navegar entre GPUs e
 processos.
 
+## Arquiteturas do ONNX Runtime EP OpenCL
+
+O Gtop identifica as famílias Xe-LP, Ampere, Blackwell, TeraScale2/VLIW5,
+RDNA2 e Apple G16 pelo nome/IDs conhecidos. Adreno não faz parte desta extensão.
+A identificação é conservadora: modelos desconhecidos não recebem uma geração
+inventada. O inventário OpenCL é opcional e carregado dinamicamente uma vez no
+início (sem SDK ou dependência obrigatória); `GTOP_DISABLE_OPENCL=1` desativa-o.
+As capacidades estáticas CL (unidades, memória global, clock máximo e versão)
+não são utilização, VRAM dedicada nem clock instantâneo. Dispositivos sem
+coletor nativo podem ser listados pelo OpenCL quando a associação é inequívoca;
+não são atribuídos processos ou porcentagens fictícias a esses dispositivos.
+
+| Família | Windows | Linux | macOS |
+|---|---|---|---|
+| Xe-LP | DXGI/PDH, Level Zero se disponível | i915/xe, DRM/hwmon | apenas driver compatível |
+| Ampere / Blackwell | DXGI/PDH, NVML | DRM, NVML/nvidia-smi | sem driver moderno nativo |
+| TeraScale2 | DXGI/PDH quando WDDM suporta; OpenCL legado | radeon, hwmon, OpenCL legado | IOKit/OpenCL em Macs Intel e versões compatíveis |
+| RDNA2 | DXGI/PDH | amdgpu, fdinfo/hwmon | modelos suportados pelo driver Apple em Macs Intel |
+| G16 | sem driver nativo | apenas driver disponível | IOKit, AGX, IOReport/SMC/CLPC |
+
+Sem driver/contador exposto, métricas ficam indisponíveis. A presença de
+OpenCL não comprova compatibilidade com o EP nem mede atividade de kernels.
+
 ## Recursos
 
 - Painel por GPU com utilização, memória dedicada/compartilhada, engines,

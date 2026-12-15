@@ -1,4 +1,5 @@
 #include "core/gpu_arch.hpp"
+#include "core/opencl_inventory.hpp"
 #include <iostream>
 #include <cstdlib>
 void require(bool ok, const char *msg) { if (!ok) { std::cerr << msg << '\n'; std::exit(1); } }
@@ -16,4 +17,21 @@ int main() {
     require(architecture("Apple", "Apple M4 Pro") == "G16", "G16");
     require(architecture("Apple", "Apple M3").empty(), "not G16");
     require(architecture("Qualcomm", "Adreno 732").empty(), "excluded");
+    gtop::Sample s;
+    gtop::GpuInfo native;
+    native.name = "GeForce RTX 3050"; native.vendor = "NVIDIA";
+    native.architecture = "Ampere"; native.metrics.push_back({"GPU", "42%", 42});
+    s.gpus.push_back(native);
+    OpenClDevice device{"GeForce RTX 3050", "NVIDIA", "OpenCL 3.0", "driver", "Ampere", 4294967296ULL, 20, 1500};
+    integrateOpenCl(s, {device});
+    require(s.gpus.size() == 1 && s.gpus[0].metrics.size() == 5, "native metadata merged");
+    require(s.gpus[0].metrics[0].utilization == 42, "live metrics preserved");
+    gtop::Sample legacy;
+    OpenClDevice amd{"Turks", "AMD", "OpenCL 1.2", "legacy", "TeraScale2", 1073741824, 6, 800};
+    integrateOpenCl(legacy, {amd});
+    require(legacy.gpus.size() == 1 && legacy.gpus[0].architecture == "TeraScale2", "OpenCL fallback");
+    for (const auto &metric : legacy.gpus[0].metrics) require(metric.utilization < 0, "no fabricated busy");
+    gtop::Sample ambiguous; ambiguous.gpus = {native, native};
+    integrateOpenCl(ambiguous, {device});
+    require(ambiguous.gpus[0].metrics.size() == 1 && ambiguous.gpus[1].metrics.size() == 1, "ambiguous match ignored");
 }

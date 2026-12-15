@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "core/opencl_inventory.hpp"
 
 #include "core/i18n.hpp"
 #include "core/provider.hpp"
@@ -90,7 +91,13 @@ int run(const Options &options) {
 	const auto initial = viewport();
 	tui::Renderer renderer(initial.columns, initial.rows, palette, dashboard);
 
-	Sample sample = provider->sample();
+	const auto openclDevices = gpu::discoverOpenCl();
+	const auto collectSample = [&] {
+		auto value = provider->sample();
+		gpu::integrateOpenCl(value, openclDevices);
+		return value;
+	};
+	Sample sample = collectSample();
 	++sampleNumber;
 	renderer.observe(sample);
 
@@ -200,7 +207,7 @@ int run(const Options &options) {
 				if (selectedProcess < gpu.processes.size())
 					pid = gpu.processes[selectedProcess].pid;
 			}
-			sample = provider->sample();
+			sample = collectSample();
 			const auto match = std::find_if(sample.gpus.begin(), sample.gpus.end(),
 				[&](const GpuInfo &gpu) {
 					return gpu.name == gpuName && gpu.vendor == gpuVendor &&

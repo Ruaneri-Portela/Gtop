@@ -15,8 +15,9 @@ target_compile_features(gtop_tui PUBLIC cxx_std_17)
 # Aplicação: opções de linha de comando e laço de atualização.
 add_library(gtop_app STATIC
     app/app.cpp
-    app/options.cpp)
-target_link_libraries(gtop_app PUBLIC gtop_tui)
+    app/options.cpp
+    core/opencl_inventory.cpp)
+target_link_libraries(gtop_app PUBLIC gtop_tui PRIVATE ${CMAKE_DL_LIBS})
 target_compile_definitions(gtop_app PUBLIC GTOP_VERSION="${PROJECT_VERSION}")
 
 if(MSVC)
@@ -54,8 +55,8 @@ else()
 endif()
 
 if(BUILD_TESTING)
-    add_executable(GtopGpuArchTest tests/gpu_arch.cpp)
-    target_link_libraries(GtopGpuArchTest PRIVATE gtop_tui)
+    add_executable(GtopGpuArchTest tests/gpu_arch.cpp core/opencl_inventory.cpp)
+    target_link_libraries(GtopGpuArchTest PRIVATE gtop_tui ${CMAKE_DL_LIBS})
     add_test(NAME GpuArchitecture COMMAND GtopGpuArchTest)
 
     add_executable(GtopTuiTextTest tests/tui_text.cpp)
