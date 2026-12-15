@@ -166,8 +166,15 @@ std::string clean(std::string s) {
 }
 
 std::string pciBus(std::string s) {
+	// NVML/SMI may use an eight-digit domain, sysfs uses four.
 	const auto colon = s.find(':');
-	return colon == std::string::npos ? s : s.substr(colon + 1);
+	if (colon == std::string::npos || s.find(':', colon + 1) == std::string::npos) return s;
+	auto domain = s.substr(0, colon);
+	const auto first = domain.find_first_not_of('0');
+	domain = first == std::string::npos ? "0" : domain.substr(first);
+	std::string result = domain + s.substr(colon);
+	std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return std::tolower(c); });
+	return result;
 }
 
 std::string lower(std::string s) {

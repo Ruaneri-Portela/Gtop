@@ -31,16 +31,16 @@
 class GPUActivities {
   public:
     struct Usage {
-        int64_t accumulated_gpu_time;
-        int64_t last_submitted_time;
+        int64_t accumulated_gpu_time = -1;
+        int64_t last_submitted_time = -1;
         std::string api;
     };
 
     std::vector<Usage> usage;
-    pid_t proc;
+    pid_t proc = 0;
     std::string name;
-    int64_t command_queue_count;
-    int64_t command_queue_count_max;
+    int64_t command_queue_count = -1;
+    int64_t command_queue_count_max = -1;
     GPUActivities(io_object_t io_accelerator_children);
 
   private:

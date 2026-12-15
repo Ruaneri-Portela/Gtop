@@ -211,19 +211,32 @@ bool GPU::children_iterator_callback(io_object_t object, void *data) {
 
     GPUActivities new_activity(object);
 
-    if (new_activity.usage.size() == 0) {
+    if (new_activity.proc <= 0 || new_activity.usage.empty()) {
         return true;
     }
 
     uint64_t total_usage = 0;
-
+    bool valid = false;
     for (const auto &u : new_activity.usage) {
-        total_usage += u.accumulated_gpu_time;
+        if (u.accumulated_gpu_time < 0) continue;
+        const auto ticks = static_cast<uint64_t>(u.accumulated_gpu_time);
+        if (ticks > UINT64_MAX - total_usage) return true;
+        total_usage += ticks;
+        valid = true;
     }
-
+    if (!valid || total_usage > UINT64_MAX - self->actual_gpu_internal_time) return true;
+    const auto pid = new_activity.proc;
+    auto existing = self->actual_activities.find(pid);
+    if (existing == self->actual_activities.end()) {
+        self->actual_activities.emplace(pid, std::make_tuple(std::move(new_activity), total_usage, -1.0));
+    } else {
+        auto &aggregate = std::get<0>(existing->second);
+        auto &ticks = std::get<1>(existing->second);
+        if (total_usage > UINT64_MAX - ticks) return true;
+        ticks += total_usage;
+        aggregate.usage.insert(aggregate.usage.end(), new_activity.usage.begin(), new_activity.usage.end());
+    }
     self->actual_gpu_internal_time += total_usage;
-
-    self->actual_activities.insert_or_assign(new_activity.proc,std::make_tuple(std::move(new_activity), total_usage, -1.0));
 
     return true;
 }
@@ -233,8 +246,8 @@ bool GPU::children_iterator_callback(io_object_t object, void *data) {
 bool GPU::apple_arm_io_device_interator_callback(io_object_t device, void *data) {
     auto *self = static_cast<GPU *>(data);
 
-    io_name_t name;
-    IORegistryEntryGetName(device, name);
+    io_name_t name{};
+    if (IORegistryEntryGetName(device, name) != kIOReturnSuccess) return true;
 
     if (std::strcmp(name, "pmgr") != 0) {
         return true;
@@ -293,37 +306,24 @@ bool GPU::apple_arm_io_device_interator_callback(io_object_t device, void *data)
 //? With some estimate of GPU usage already in class, we calculate and normalize
 //? GPU time by its usage, comparing the current input with the previous one.
 void GPU::lookup_process_percentage() {
-    const uint64_t delta_gpu_internal_time = actual_gpu_internal_time >= last_gpu_internal_time ?
-        actual_gpu_internal_time - last_gpu_internal_time : 0;
-
-    std::chrono::nanoseconds actual_gpu_elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
-
-    prev_gpu_elapsed = actual_gpu_elapsed;
-
-    if (!last_activities.empty() and delta_gpu_internal_time > 0 && statistics.device_utilization >= 0) {
-        double denom = static_cast<double>(delta_gpu_internal_time);
-        double maxUtil = std::clamp(static_cast<double>(statistics.device_utilization), 0.0, 100.0);
-
-        for (auto &[pid, currTuple] : actual_activities) {
-            auto &totalTime = std::get<1>(currTuple);
-            auto &target_percentage = std::get<2>(currTuple);
-
-            auto it = last_activities.find(pid);
-            if (it == last_activities.end()) {
-                continue;
-            }
-
-            auto &prev_total_time = std::get<1>(it->second);
-
-            uint64_t deltaGpuTime = (totalTime >= prev_total_time) ? (totalTime - prev_total_time) : 0;
-
-            if (totalTime < prev_total_time) continue;
-            if (deltaGpuTime == 0) { target_percentage = 0.0; continue; }
-
-            double relative = static_cast<double>(deltaGpuTime) / denom;
-
-            target_percentage = std::clamp(relative * maxUtil, 0.0, maxUtil);
-        }
+    // Lifetime totals of newly opened/closed clients are not interval activity.
+    // Derive only from comparable PIDs; when the client set changes, attribution
+    // is uncertain, so wait for another stable sample.
+    if (statistics.device_utilization < 0 || last_activities.empty() ||
+        actual_activities.size() != last_activities.size()) return;
+    long double totalDelta = 0;
+    for (const auto &[pid, current] : actual_activities) {
+        const auto old = last_activities.find(pid);
+        if (old == last_activities.end() ||
+            std::get<0>(current).usage.size() != std::get<0>(old->second).usage.size() ||
+            std::get<1>(current) < std::get<1>(old->second)) return;
+        totalDelta += std::get<1>(current) - std::get<1>(old->second);
+    }
+    if (totalDelta <= 0) return;
+    const double utilization = std::clamp(static_cast<double>(statistics.device_utilization), 0.0, 100.0);
+    for (auto &[pid, current] : actual_activities) {
+        const auto delta = std::get<1>(current) - std::get<1>(last_activities.at(pid));
+        std::get<2>(current) = std::clamp(static_cast<double>(delta / totalDelta * utilization), 0.0, utilization);
     }
 }
 

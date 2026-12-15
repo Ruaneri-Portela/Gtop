@@ -77,15 +77,6 @@ MemoryUsage unifiedMemory() {
 	return result;
 }
 
-std::string processMemory(pid_t pid) {
-	struct proc_taskinfo info {};
-	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info)) ==
-	        static_cast<int>(sizeof(info)) &&
-	    info.pti_resident_size > 0)
-		return gtop::fmt::mib(static_cast<double>(info.pti_resident_size) / kMiB);
-	return "N/A";
-}
-
 std::string joinFans(const std::vector<double> &fans) {
 	std::string result;
 	for (double rpm : fans) {
@@ -252,14 +243,14 @@ public:
 				row.pid = std::to_string(pid);
 				row.name = activity.name;
 				row.gpu = gtop::fmt::percent(percentage);
-				row.usage = percentage;
+				row.usage = percentage; // estimated share of measured device activity
 				row.api = gtop::api::canonicalList(joinApis(activity));
 				row.engines = "N/A";
 				row.memory = "N/A"; // process RSS is CPU memory, not GPU allocation
 				info.processes.push_back(std::move(row));
 			}
 
-			if (firstGpu) {
+			if (firstGpu && refreshed.size() == 1) {
 				std::vector<const MacApiProcess *> extra;
 				for (const auto &[pid, entry] : apiProcesses) {
 					if (knownPids.count(pid) != 0) continue;

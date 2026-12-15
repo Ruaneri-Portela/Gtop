@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -59,7 +60,13 @@ std::vector<std::string> csv(const std::string &line) {
 
 std::string pciBus(const std::string &pci) {
 	const auto colon = pci.find(':');
-	return colon == std::string::npos ? pci : pci.substr(colon + 1);
+	if (colon == std::string::npos || pci.find(':', colon + 1) == std::string::npos) return pci;
+	auto domain = pci.substr(0, colon);
+	const auto first = domain.find_first_not_of('0');
+	domain = first == std::string::npos ? "0" : domain.substr(first);
+	std::string result = domain + pci.substr(colon);
+	std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return std::tolower(c); });
+	return result;
 }
 
 std::string apisFor(const std::string &pid) {
@@ -131,6 +138,7 @@ void refreshNvidiaData() {
 			}
 		}
 	}
+	if (snapshot.devices.empty()) return;
 	std::istringstream apps(command(
 		"nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null"));
 	while (std::getline(apps, row)) snapshot.computeApps.push_back(csv(row));
