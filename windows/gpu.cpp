@@ -491,8 +491,14 @@ public:
 			if (!haveEngineData && legacy.busy >= 0) {
 				info.metrics.front().value = gtop::fmt::percent(legacy.busy);
 				info.metrics.front().utilization = legacy.busy;
-				for (const auto &entry : legacy.engines) info.metrics.push_back({"WDDM node " + std::to_string(entry.first), gtop::fmt::percent(entry.second), entry.second, true});
 			}
+			// PDH can expose process/engine counters while D3DKMT still has
+			// useful per-node data. Keep both sources instead of hiding WDDM
+			// nodes whenever the aggregate PDH reading is available.
+			for (const auto &entry : legacy.engines)
+				info.metrics.push_back({"WDDM node " + std::to_string(entry.first),
+				                        gtop::fmt::percent(entry.second),
+				                        entry.second, true});
 			const auto processMemory = reading.processMemoryMiB.find(adapterKey);
 			const auto dedicated = reading.memoryMiB.find(adapterKey);
 			const auto shared = reading.sharedMemoryMiB.find(adapterKey);
@@ -776,12 +782,13 @@ public:
 			fallback(gtop::i18n::tr(gtop::i18n::Text::LabelFan), legacy.fanRpm, [](double v){return gtop::fmt::fixed(v,0) + " RPM";});
 			fallback(gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), legacy.memoryClock, [](double v){return gtop::fmt::mhz(v);});
 			fallback("Max mem clock", legacy.maxMemoryClock, [](double v){return gtop::fmt::mhz(v);});
-			if (!hasMetric(gtop::i18n::tr(gtop::i18n::Text::LabelClock)))
-				for (const auto &entry : legacy.nodeClocks) {
-					const auto current = entry.second.first > 0 ? gtop::fmt::mhz(entry.second.first) : "N/A";
-					const auto maximum = entry.second.second > 0 ? gtop::fmt::mhz(entry.second.second) : "N/A";
-					info.metrics.push_back({"Node " + std::to_string(entry.first) + " clock", current + " / " + maximum});
-				}
+			// Per-node clocks are additional detail, not a fallback for the
+			// adapter-wide clock. Report them alongside vendor/global clocks.
+			for (const auto &entry : legacy.nodeClocks) {
+				const auto current = entry.second.first > 0 ? gtop::fmt::mhz(entry.second.first) : "N/A";
+				const auto maximum = entry.second.second > 0 ? gtop::fmt::mhz(entry.second.second) : "N/A";
+				info.metrics.push_back({"Node " + std::to_string(entry.first) + " clock", current + " / " + maximum});
+			}
 			sample.gpus.push_back(std::move(info));
 			adapter->Release();
 		}
