@@ -187,13 +187,39 @@ int run(const Options &options) {
 	while (!done) {
 		const auto now = std::chrono::steady_clock::now();
 		if (forceSample || (!paused && now >= nextSample)) {
+			// Preserve identity rather than row position when providers reorder adapters/processes.
+			std::string gpuPci, gpuName, gpuVendor, pid;
+			if (selectedGpu < sample.gpus.size()) {
+				const auto &gpu = sample.gpus[selectedGpu];
+				gpuPci = gpu.pci;
+				gpuName = gpu.name;
+				gpuVendor = gpu.vendor;
+				if (selectedProcess < gpu.processes.size())
+					pid = gpu.processes[selectedProcess].pid;
+			}
 			sample = provider->sample();
+			const auto match = std::find_if(sample.gpus.begin(), sample.gpus.end(),
+				[&](const GpuInfo &gpu) {
+					return gpu.name == gpuName && gpu.vendor == gpuVendor &&
+					       gpu.pci == gpuPci;
+				});
+			if (match != sample.gpus.end()) {
+				selectedGpu = static_cast<size_t>(match - sample.gpus.begin());
+				if (!pid.empty()) {
+					const auto process = std::find_if(match->processes.begin(), match->processes.end(),
+						[&](const ProcessRow &row) { return row.pid == pid; });
+					selectedProcess = process == match->processes.end() ? 0 :
+						static_cast<size_t>(process - match->processes.begin());
+				}
+			} else {
+				selectedProcess = 0;
+			}
 			renderer.observe(sample);
 			++sampleNumber;
 			clampSelection();
 			forceSample = false;
 			dirty = true;
-			nextSample = now + std::chrono::milliseconds(intervalMs);
+			nextSample = std::chrono::steady_clock::now() + std::chrono::milliseconds(intervalMs);
 		}
 
 		if (dirty) {
@@ -201,7 +227,7 @@ int run(const Options &options) {
 			dirty = false;
 		}
 
-		if (frames > 0 && sampleNumber >= static_cast<unsigned long long>(frames)) break;
+		if (!std::cout || (frames > 0 && sampleNumber >= static_cast<unsigned long long>(frames))) break;
 
 		int waitMs = 250;
 		if (!paused) {

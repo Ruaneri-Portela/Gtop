@@ -54,7 +54,7 @@ public:
 			info.processSource = gtop::i18n::tr(gtop::i18n::Text::SourceIogpu);
 
 			const auto utilization = [](int64_t value) {
-				return gtop::fmt::clampPercent(static_cast<double>(value));
+				return value < 0 ? -1.0 : gtop::fmt::clampPercent(static_cast<double>(value));
 			};
 			info.metrics.push_back(
 				{gtop::i18n::tr(gtop::i18n::Text::LabelDevice),

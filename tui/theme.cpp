@@ -1,20 +1,21 @@
 #include "tui/theme.hpp"
+#include <cmath>
 
 namespace gtop::theme {
 namespace {
 
 const char *code(Role role) {
 	switch (role) {
-	case Role::Title: return "1;97";
+	case Role::Title: return "1;39";
 	case Role::Accent: return "1;36";
-	case Role::Section: return "1;35";
-	case Role::Label: return "2;37";
-	case Role::Value: return "37";
+	case Role::Section: return "1;34";
+	case Role::Label: return "36";
+	case Role::Value: return "39";
 	case Role::Good: return "1;32";
 	case Role::Warn: return "1;33";
 	case Role::Bad: return "1;31";
-	case Role::Muted: return "2;37";
-	case Role::Border: return "36";
+	case Role::Muted: return "2;39";
+	case Role::Border: return "90";
 	case Role::Chip: return "1;30;46";
 	case Role::Selected: return "7";
 	}
@@ -24,7 +25,7 @@ const char *code(Role role) {
 } // namespace
 
 Role level(double percent) {
-	if (percent < 0) return Role::Muted;
+	if (!std::isfinite(percent) || percent < 0) return Role::Muted;
 	if (percent < 60) return Role::Good;
 	if (percent < 85) return Role::Warn;
 	return Role::Bad;

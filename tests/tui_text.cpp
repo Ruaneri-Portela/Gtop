@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -35,6 +36,12 @@ int main() {
 	require(gtop::text::displayWidth(gauge) == 10, "gauge width");
 	const std::string asciiGauge = gtop::text::gauge(50, 10, false);
 	require(asciiGauge == "=====-----", "ASCII gauge");
+
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	require(gtop::text::gauge(nan, 10, false) == "----------", "invalid gauge");
+	require(gtop::text::sparkline({nan, -1, 100}, 3, false) == "??#", "missing history");
+	require(gtop::text::truncate("a\x1b[2J\nb", 20, true) == "a?[2J?b",
+	        "terminal controls sanitized");
 
 	const auto wrapped = gtop::text::wrap("one two three four", 10);
 	require(wrapped.size() == 2 && wrapped[0] == "one two" &&

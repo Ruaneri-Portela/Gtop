@@ -36,7 +36,7 @@ inline std::string mib(double value) {
 
 // Used and total are in MiB.
 inline std::string ratio(double used, double total) {
-	if (used < 0 || total <= 0) return na();
+	if (!std::isfinite(used) || !std::isfinite(total) || used < 0 || total <= 0) return na();
 	if (total >= 1024.0)
 		return fixed(used / 1024.0, 1) + "/" + fixed(total / 1024.0, 1) + " GiB";
 	return fixed(used, 0) + "/" + fixed(total, 0) + " MiB";

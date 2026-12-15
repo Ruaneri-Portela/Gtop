@@ -39,6 +39,9 @@ Rune decode(std::string_view value, size_t index) {
 		if (!continuation(byte)) return rune;
 		code = (code << 6) | (byte & 0x3F);
 	}
+	if ((length == 2 && code < 0x80) || (length == 3 && code < 0x800) ||
+	    (length == 4 && code < 0x10000) || code > 0x10FFFF ||
+	    (code >= 0xD800 && code <= 0xDFFF)) return rune;
 	rune.code = code;
 	rune.bytes = length;
 	return rune;
@@ -71,6 +74,25 @@ int runeWidth(char32_t code) {
 
 } // namespace
 
+std::string sanitize(std::string_view value) {
+	std::string result;
+	result.reserve(value.size());
+	for (size_t i = 0; i < value.size();) {
+		const Rune rune = decode(value, i);
+		const auto code = rune.code;
+		if (code < 0x20 || (code >= 0x7F && code < 0xA0) ||
+		    (code >= 0x202A && code <= 0x202E) ||
+		    (code >= 0x2066 && code <= 0x2069) ||
+		    (rune.bytes == 1 && static_cast<unsigned char>(value[i]) >= 0x80)) {
+			result += '?';
+		} else {
+			result.append(value.substr(i, static_cast<size_t>(rune.bytes)));
+		}
+		i += static_cast<size_t>(rune.bytes);
+	}
+	return result;
+}
+
 int displayWidth(std::string_view value) {
 	int width = 0;
 	for (size_t i = 0; i < value.size();) {
@@ -83,6 +105,8 @@ int displayWidth(std::string_view value) {
 
 std::string truncate(std::string_view value, int width, bool unicode) {
 	if (width <= 0) return {};
+	const std::string safe = sanitize(value);
+	value = safe;
 	if (displayWidth(value) <= width) return std::string(value);
 	const int ellipsisWidth = unicode ? 1 : 3;
 	if (width <= ellipsisWidth) return std::string(static_cast<size_t>(width), '.');
@@ -124,6 +148,8 @@ std::string repeat(std::string_view unit, int count) {
 
 std::string gauge(double percent, int width, bool unicode) {
 	if (width <= 0) return {};
+	if (!std::isfinite(percent) || percent < 0)
+		return repeat(unicode ? "\xE2\x94\x80" : "-", width);
 	const double value = std::clamp(percent, 0.0, 100.0);
 	if (!unicode) {
 		const int filled = static_cast<int>(std::lround(value * width / 100.0));
@@ -203,6 +229,10 @@ std::string sparkline(const std::vector<double> &values, int width, bool unicode
 	const int missing = width - static_cast<int>(values.size() - start);
 	if (missing > 0) result += std::string(static_cast<size_t>(missing), ' ');
 	for (size_t i = start; i < values.size(); ++i) {
+		if (!std::isfinite(values[i]) || values[i] < 0) {
+			result += unicode ? "\xC2\xB7" : "?";
+			continue;
+		}
 		const double value = std::clamp(values[i], 0.0, 100.0) / 100.0;
 		const int level = static_cast<int>(std::lround(value * 7.0));
 		result += unicode ? levels[level] : std::string(1, ascii[level]);

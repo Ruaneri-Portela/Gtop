@@ -62,7 +62,7 @@ void checkFrame(const std::string &frame, int width, int height, const char *lab
 
 int main() {
 	const gtop::Sample data = sample();
-	for (const int width : {40, 80, 140}) {
+	for (const int width : {40, 80, 140, 200}) {
 		gtop::tui::Renderer renderer(width, 30, gtop::theme::Theme(false, true), true);
 		renderer.observe(data);
 		gtop::tui::ViewState view;
@@ -108,6 +108,30 @@ int main() {
 			require(sameLine, "help should be a side column on wide terminals");
 		else
 			require(!sameLine, "help should stack above content on narrow terminals");
+	}
+	{
+		auto multi = data;
+		auto second = multi.gpus.front();
+		second.name = "Second GPU";
+		second.pci = "0000:01:00";
+		multi.gpus.push_back(second);
+		gtop::tui::Renderer renderer(80, 20, gtop::theme::Theme(false, true), true);
+		renderer.observe(multi);
+		gtop::tui::ViewState view;
+		view.selectedGpu = 1;
+		const auto frame = renderer.render(multi, view);
+		checkFrame(frame, 80, 20, "multi GPU");
+		require(frame.find("Second GPU") != std::string::npos, "focused GPU visible");
+		require(frame.find("GPU 1") < frame.find("GPU 0"), "focused GPU first");
+	}
+	{
+		auto memoryOnly = data;
+		memoryOnly.gpus.front().metrics = {{"VRAM", "99%", 99.0}};
+		gtop::tui::Renderer renderer(80, 24, gtop::theme::Theme(false, true), false);
+		renderer.observe(memoryOnly);
+		const auto frame = renderer.render(memoryOnly, {});
+		require(frame.find("99.0%") == std::string::npos, "VRAM not GPU history");
+		require(frame.find("N/A") != std::string::npos, "unavailable GPU history");
 	}
 	std::cout << "PASS: responsive renderer layout\n";
 	return 0;

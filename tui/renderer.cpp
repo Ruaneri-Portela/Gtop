@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,10 @@ namespace gtop::tui {
 namespace {
 
 using Lines = std::vector<std::string>;
+
+std::string historyKey(const GpuInfo &gpu) {
+	return gpu.vendor + "\x1f" + gpu.name + "\x1f" + gpu.pci;
+}
 
 struct Seg {
 	std::string text;
@@ -52,6 +57,8 @@ std::string titleBar(const theme::Theme &palette, std::string left,
 	const bool unicode = palette.unicode();
 	const std::string horizontal = unicode ? "\xE2\x94\x80" : "-";
 	const int inner = width - 2;
+	left = text::sanitize(left);
+	right = text::sanitize(right);
 	if (text::displayWidth(left) + text::displayWidth(right) + 4 > inner) {
 		const int leftMax = std::max(0, inner - text::displayWidth(right) - 4);
 		left = text::truncate(left, leftMax, unicode);
@@ -123,7 +130,7 @@ std::string headerLine(const theme::Theme &palette, const Sample &sample,
                        const ViewState &view, int width) {
 	const bool unicode = palette.unicode();
 	const std::string chip = " GTOP ";
-	const std::string subtitle = " GPU Monitor ";
+	const std::string subtitle = width < 38 ? " GPU " : " GPU Monitor ";
 	std::string right = sample.platform.empty() ? "Unknown platform" : sample.platform;
 	std::string clock;
 	if (!view.date.empty()) clock += view.date + " ";
@@ -424,35 +431,38 @@ void appendWrapped(std::vector<SegLine> &content, const std::string &value,
 } // namespace
 
 Renderer::Renderer(int width, int height, theme::Theme palette, bool interactive)
-	: width_(std::max(24, width)), height_(std::max(5, height)),
+	: width_(std::max(20, width)), height_(std::max(5, height)),
 	  theme_(std::move(palette)), interactive_(interactive) {}
 
 void Renderer::resize(int width, int height) {
-	width_ = std::max(24, width);
+	width_ = std::max(20, width);
 	height_ = std::max(5, height);
 }
 
 void Renderer::observe(const Sample &sample) {
+	std::set<std::string> active;
 	for (const auto &gpu : sample.gpus) {
-		// Prioriza a métrica principal da GPU; nunca usa VRAM como "uso".
+		const auto key = historyKey(gpu);
+		active.insert(key);
 		const Metric *busy = nullptr;
-		for (const auto &metric : gpu.metrics) {
-			if (metric.label == "GPU" || metric.label == "Device" ||
-			    metric.label.rfind("GPU", 0) == 0) {
-				busy = &metric;
-				break;
-			}
-		}
-		if (!busy)
-			for (const auto &metric : gpu.metrics)
-				if (metric.utilization >= 0) {
+		for (const auto label : {i18n::Text::LabelGpu, i18n::Text::LabelDevice,
+		                         i18n::Text::LabelGpuNvml}) {
+			for (const auto &metric : gpu.metrics) {
+				if (metric.label == i18n::tr(label) &&
+				    std::isfinite(metric.utilization) && metric.utilization >= 0) {
 					busy = &metric;
 					break;
 				}
-		if (!busy || busy->utilization < 0) continue;
-		auto &values = history_[gpu.name + "\x1f" + gpu.pci];
-		values.push_back(busy->utilization);
+			}
+			if (busy) break;
+		}
+		auto &values = history_[key];
+		values.push_back(busy ? std::clamp(busy->utilization, 0.0, 100.0) : -1.0);
 		while (values.size() > 60) values.pop_front();
+	}
+	for (auto it = history_.begin(); it != history_.end();) {
+		if (active.count(it->first) == 0) it = history_.erase(it);
+		else ++it;
 	}
 }
 
@@ -482,12 +492,12 @@ std::vector<std::string> Renderer::gpuPanel(const GpuInfo &gpu, size_t index,
 	content.push_back({});
 
 	for (const auto &metric : gpu.metrics)
-		if (metric.utilization >= 0)
+		if (std::isfinite(metric.utilization) && metric.utilization >= 0)
 			content.push_back(metricGaugeLine(metric, inner, unicode));
 
 	std::vector<const Metric *> plainMetrics;
 	for (const auto &metric : gpu.metrics)
-		if (metric.utilization < 0) plainMetrics.push_back(&metric);
+		if (!std::isfinite(metric.utilization) || metric.utilization < 0) plainMetrics.push_back(&metric);
 	appendMetricGrid(content, plainMetrics, inner, unicode);
 
 	if (gpu.metrics.empty() && gpu.processes.empty() && gpu.tables.empty() &&
@@ -513,7 +523,7 @@ std::vector<std::string> Renderer::gpuPanel(const GpuInfo &gpu, size_t index,
 	if (!gpu.name.empty()) left += " \xC2\xB7 " + gpu.name;
 	left += " ";
 	std::string right;
-	const auto history = history_.find(gpu.name + "\x1f" + gpu.pci);
+	const auto history = history_.find(historyKey(gpu));
 	if (history != history_.end() && !history->second.empty()) {
 		const std::vector<double> values(history->second.begin(), history->second.end());
 		const int sparkWidth = std::max(
@@ -550,7 +560,7 @@ std::vector<std::string> Renderer::helpPanel(int width) const {
 std::string Renderer::render(const Sample &sample, const ViewState &view) const {
 	const bool unicode = theme_.unicode();
 	// Em terminais muito largos, mantém uma coluna de leitura confortável.
-	const int width = std::max(24, std::min(width_, 160));
+	const int width = std::max(20, std::min(width_, 160));
 	const int margin = std::max(0, (width_ - width) / 2);
 
 	// A ajuda vira uma coluna lateral quando há largura sobrando; caso
@@ -595,7 +605,11 @@ std::string Renderer::render(const Sample &sample, const ViewState &view) const 
 			? std::clamp((height_ - (focusedProcess ? 16 : 10)) / gpuCount / 2, 1, 12)
 			: 50;
 
-	for (size_t i = 0; i < sample.gpus.size(); ++i) {
+	for (size_t offset = 0; offset < sample.gpus.size(); ++offset) {
+		// Selected adapter first: Tab always reaches a visible panel even on short terminals.
+		const size_t i = interactive_ ?
+			(std::min(view.selectedGpu, sample.gpus.size() - 1) + offset) % sample.gpus.size() :
+			offset;
 		auto lines = gpuPanel(sample.gpus[i], i, view, processLimit, leftWidth);
 		left.insert(left.end(), lines.begin(), lines.end());
 		left.push_back(blank(leftWidth));
@@ -646,7 +660,7 @@ std::string Renderer::render(const Sample &sample, const ViewState &view) const 
 	                            text::repeat(unicode ? "\xE2\x94\x81" : "=", width)));
 	if (!view.notice.empty())
 		body.push_back(notice(" ! " + view.notice, theme::Role::Warn, width));
-	if (interactive_ && focusedProcess) {
+	if (interactive_ && focusedProcess && height_ >= 24) {
 		std::vector<SegLine> detail;
 		SegLine nameLine;
 		nameLine.push_back(
@@ -721,6 +735,8 @@ std::string Renderer::render(const Sample &sample, const ViewState &view) const 
 	for (size_t i = 0; i < body.size(); ++i) {
 		if (i != 0) output += '\n';
 		if (!body[i].empty()) output += indent + body[i];
+		if (interactive_ && width_ > width)
+			output += std::string(static_cast<size_t>(width_ - width - margin), ' ');
 	}
 	return output;
 }

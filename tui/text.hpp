@@ -7,6 +7,8 @@
 namespace gtop::text {
 
 // Largura visível em colunas de terminal (UTF-8, ignorando caracteres de controle).
+std::string sanitize(std::string_view value);
+
 int displayWidth(std::string_view value);
 
 // Corta preservando os limites de code point e acrescentando reticências.
