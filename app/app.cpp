@@ -57,6 +57,7 @@ int run(const Options &options) {
 	const bool outputTty = term::stdoutTty();
 	const bool inputTty = term::stdinTty();
 	const bool interactive = !options.once && outputTty && inputTty;
+	const bool dashboard = interactive && !options.noClear;
 	const bool unicode = !options.ascii && term::unicodeSupported();
 	const theme::Theme palette(colorEnabled(options), unicode);
 	term::enableAnsiOutput();
@@ -76,7 +77,7 @@ int run(const Options &options) {
 
 	auto viewport = [&] {
 		term::Size size = term::size();
-		if (!interactive) {
+		if (!dashboard) {
 			if (const char *columns = std::getenv("COLUMNS")) {
 				const int value = std::atoi(columns);
 				if (value > 0) size.columns = value;
@@ -87,7 +88,7 @@ int run(const Options &options) {
 	};
 
 	const auto initial = viewport();
-	tui::Renderer renderer(initial.columns, initial.rows, palette, interactive);
+	tui::Renderer renderer(initial.columns, initial.rows, palette, dashboard);
 
 	Sample sample = provider->sample();
 	++sampleNumber;
@@ -139,7 +140,7 @@ int run(const Options &options) {
 	int lastRows = -1;
 	auto draw = [&] {
 		const auto size = viewport();
-		renderer.resize(size.columns, interactive ? size.rows : 100000);
+		renderer.resize(size.columns, dashboard ? size.rows : 100000);
 		tui::ViewState view;
 		view.date = localTime("%Y-%m-%d");
 		view.clock = localTime("%H:%M:%S");
@@ -224,6 +225,10 @@ int run(const Options &options) {
 			nextSample = std::chrono::steady_clock::now() + std::chrono::milliseconds(intervalMs);
 		}
 
+		if (dashboard) {
+			const auto current = viewport();
+			if (current.columns != lastColumns || current.rows != lastRows) dirty = true;
+		}
 		if (dirty) {
 			draw();
 			dirty = false;
@@ -236,12 +241,12 @@ int run(const Options &options) {
 			const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
 				nextSample - std::chrono::steady_clock::now());
 			waitMs = static_cast<int>(
-				std::clamp<long long>(remaining.count(), 0, intervalMs));
+				std::clamp<long long>(remaining.count(), 1, intervalMs));
 		}
 
 		term::Key key = term::Key::None;
 		if (session) {
-			key = session->poll(waitMs);
+			key = session->poll(std::min(waitMs, 250));
 		} else {
 			std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
 		}

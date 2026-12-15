@@ -127,9 +127,12 @@ int main() {
 		renderer.observe(multi);
 		gtop::tui::ViewState view;
 		view.selectedGpu = 1;
+		view.paused = true;
 		const auto frame = renderer.render(multi, view);
 		checkFrame(frame, 80, 20, "multi GPU");
 		require(frame.find("Second GPU") != std::string::npos, "focused GPU visible");
+		require(frame.find("GPU 2/2") != std::string::npos, "adapter overview");
+		require(frame.find("PAUSED") != std::string::npos, "pause status visible");
 		require(frame.find("GPU 1") < frame.find("GPU 0"), "focused GPU first");
 	}
 	{

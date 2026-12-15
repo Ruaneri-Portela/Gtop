@@ -19,7 +19,10 @@ processos.
 - Bordas Unicode com fallback ASCII (`--ascii`), cores ANSI opcionais
   (`NO_COLOR`, `--no-color`, `--color`) e layout que se ajusta ao
   redimensionamento.
-- Modos `--once` (uma amostra), `--frames N` e `--no-clear` para logging.
+- Modos `--once` (uma amostra), `--frames N` e `--no-clear` para logging, com quadros completos.
+- Barra de visão geral com adaptador ativo, intervalo/pausa, quantidade de processos e métricas do sistema quando couberem.
+- Seleção persistente por PID quando os processos mudam de ordem; a GPU ativa aparece primeiro no painel interativo.
+- Histórico de utilização distingue leituras indisponíveis de 0% e não utiliza VRAM como substituto de atividade da GPU.
 - Windows: DXGI, contadores PDH de GPU Engine/Adapter Memory/Process Memory,
   NVML para NVIDIA e Level Zero Sysman para Intel.
 - Linux: DRM em `/sys/class/drm`, `fdinfo` em `/proc`, hwmon (temperatura,

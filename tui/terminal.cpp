@@ -55,10 +55,14 @@ struct Session::Impl {
 struct CodePageGuard::Impl {
 	UINT saved = 0;
 	bool active = false;
+	DWORD savedOutputMode = 0;
+	bool haveOutputMode = false;
 };
 
 CodePageGuard::CodePageGuard() : impl_(std::make_unique<Impl>()) {
 	if (!stdoutTty()) return;
+	impl_->haveOutputMode = GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),
+		&impl_->savedOutputMode) != 0;
 	impl_->saved = GetConsoleOutputCP();
 	if (impl_->saved == 0) return;
 	if (SetConsoleOutputCP(CP_UTF8)) impl_->active = impl_->saved != CP_UTF8;
@@ -66,6 +70,8 @@ CodePageGuard::CodePageGuard() : impl_(std::make_unique<Impl>()) {
 
 CodePageGuard::~CodePageGuard() {
 	if (impl_->active) SetConsoleOutputCP(impl_->saved);
+	if (impl_->haveOutputMode)
+		SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), impl_->savedOutputMode);
 }
 
 bool stdoutTty() { return _isatty(_fileno(stdout)) != 0; }
@@ -186,8 +192,10 @@ Key Session::poll(int timeoutMs) {
 
 namespace {
 volatile std::sig_atomic_t g_resized = 0;
+volatile std::sig_atomic_t g_quit = 0;
 
 void onWindowChange(int) { g_resized = 1; }
+void onQuit(int) { g_quit = 1; }
 } // namespace
 
 struct CodePageGuard::Impl {};
@@ -200,6 +208,10 @@ struct Session::Impl {
 	bool haveSaved = false;
 	struct sigaction savedAction {};
 	bool haveAction = false;
+	struct sigaction savedTerm {};
+	struct sigaction savedInt {};
+	bool haveTerm = false;
+	bool haveInt = false;
 	bool alternate = false;
 	std::string pending;
 };
@@ -305,6 +317,11 @@ Session::Session(bool alternateScreen) : impl_(std::make_unique<Impl>()) {
 	sigemptyset(&action.sa_mask);
 	if (sigaction(SIGWINCH, &action, &impl_->savedAction) == 0)
 		impl_->haveAction = true;
+	g_quit = 0;
+	g_resized = 0;
+	action.sa_handler = onQuit;
+	impl_->haveTerm = sigaction(SIGTERM, &action, &impl_->savedTerm) == 0;
+	impl_->haveInt = sigaction(SIGINT, &action, &impl_->savedInt) == 0;
 
 	if (alternateScreen) {
 		std::cout << "\033[?1049h\033[H\033[2J\033[?25l" << std::flush;
@@ -316,6 +333,8 @@ Session::~Session() {
 	if (impl_->alternate) std::cout << "\033[?25h\033[?1049l" << std::flush;
 	if (impl_->haveAction) sigaction(SIGWINCH, &impl_->savedAction, nullptr);
 	if (impl_->haveSaved) tcsetattr(STDIN_FILENO, TCSANOW, &impl_->saved);
+	if (impl_->haveTerm) sigaction(SIGTERM, &impl_->savedTerm, nullptr);
+	if (impl_->haveInt) sigaction(SIGINT, &impl_->savedInt, nullptr);
 }
 
 Key Session::poll(int timeoutMs) {
@@ -328,6 +347,7 @@ Key Session::poll(int timeoutMs) {
 		select(0, &none, nullptr, nullptr, &wait);
 		return Key::None;
 	}
+	if (g_quit) return Key::Quit;
 	if (g_resized) {
 		g_resized = 0;
 		return Key::Resize;
@@ -354,6 +374,7 @@ Key Session::poll(int timeoutMs) {
 		waitPointer = &wait;
 	}
 	const int ready = select(STDIN_FILENO + 1, &readSet, nullptr, nullptr, waitPointer);
+	if (g_quit) return Key::Quit;
 	if (ready < 0) return g_resized ? (g_resized = 0, Key::Resize) : Key::None;
 	if (ready == 0) {
 		if (pendingEscape) {

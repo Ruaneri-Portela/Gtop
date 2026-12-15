@@ -131,7 +131,7 @@ std::string headerLine(const theme::Theme &palette, const Sample &sample,
 	const bool unicode = palette.unicode();
 	const std::string chip = " GTOP ";
 	const std::string subtitle = width < 38 ? " GPU " : " GPU Monitor ";
-	std::string right = sample.platform.empty() ? "Unknown platform" : sample.platform;
+	std::string right = sample.platform.empty() ? "N/A" : sample.platform;
 	std::string clock;
 	if (!view.date.empty()) clock += view.date + " ";
 	clock += view.clock;
@@ -144,6 +144,36 @@ std::string headerLine(const theme::Theme &palette, const Sample &sample,
 	       palette.paint(theme::Role::Title, subtitle) +
 	       std::string(static_cast<size_t>(gap), ' ') +
 	       palette.paint(theme::Role::Muted, right);
+}
+
+std::string overviewLine(const theme::Theme &palette, const Sample &sample,
+                         const ViewState &view, int width) {
+	const bool unicode = palette.unicode();
+	const std::string separator = unicode ? " \xC2\xB7 " : " | ";
+	const std::string device = sample.gpus.empty() ? "GPU 0" :
+		"GPU " + std::to_string(std::min(view.selectedGpu, sample.gpus.size() - 1) + 1) +
+		"/" + std::to_string(sample.gpus.size());
+	SegLine items{{device, theme::Role::Accent},
+	              {separator, theme::Role::Border},
+	              {view.paused ? i18n::tr(i18n::Text::Paused) :
+	                  std::to_string(view.intervalMs) + " ms",
+	               view.paused ? theme::Role::Warn : theme::Role::Value}};
+	if (!sample.gpus.empty()) {
+		const auto &gpu = sample.gpus[std::min(view.selectedGpu, sample.gpus.size() - 1)];
+		items.push_back({separator, theme::Role::Border});
+		items.push_back({std::to_string(gpu.processes.size()) + " " +
+			i18n::tr(i18n::Text::LabelProcesses), theme::Role::Value});
+	}
+	for (const auto &metric : sample.system) {
+		const std::string detail = metric.label + " " + metric.value;
+		int used = 0;
+		for (const auto &item : items) used += text::displayWidth(item.text);
+		if (used + text::displayWidth(separator) + text::displayWidth(detail) > width)
+			break;
+		items.push_back({separator, theme::Role::Border});
+		items.push_back({detail, theme::Role::Muted});
+	}
+	return renderSegments(palette, items, width);
 }
 
 std::string footerLine(const theme::Theme &palette, const ViewState &view,
@@ -187,7 +217,7 @@ SegLine metricGaugeLine(const Metric &metric, int inner, bool unicode) {
 	             {" ", theme::Role::Value},
 	             {value, theme::Role::Value}};
 	const int gaugeWidth = std::min(64, inner - labelWidth - valueWidth - 2);
-	if (gaugeWidth >= 6) {
+	if (gaugeWidth >= 4) {
 		line.push_back({" ", theme::Role::Value});
 		line.push_back({text::gauge(metric.utilization, gaugeWidth, unicode),
 		                metric.secondary ? theme::Role::Muted
@@ -657,8 +687,7 @@ std::string Renderer::render(const Sample &sample, const ViewState &view) const 
 
 	Lines body;
 	body.push_back(headerLine(theme_, sample, view, width));
-	body.push_back(theme_.paint(theme::Role::Border,
-	                            text::repeat(unicode ? "\xE2\x94\x81" : "=", width)));
+	body.push_back(overviewLine(theme_, sample, view, width));
 	if (!view.notice.empty())
 		body.push_back(notice(" ! " + view.notice, theme::Role::Warn, width));
 	if (interactive_ && focusedProcess && height_ >= 24) {
