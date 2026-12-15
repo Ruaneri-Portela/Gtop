@@ -300,3 +300,8 @@ Apache License 2.0. Veja `LICENSE` ou os cabeçalhos dos arquivos.
 
 **Autor**: Ruaneri Portela (ruaneriportela@outlook.com)
 **Copyright**: 2026
+
+DRM fdinfo: memória residente e alocada não são somadas; aliases legados são
+tratados por região. Os deltas são calculados por cliente antes de agrupar PID,
+com capacidade de engine e contadores de ciclos quando disponíveis. A memória
+por processo pode incluir buffers compartilhados, portanto não equivale ao uso global.

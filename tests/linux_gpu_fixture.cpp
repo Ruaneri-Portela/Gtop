@@ -102,6 +102,10 @@ int main() {
 	write(sys / "class/drm/card2/gt_RP0_freq_mhz", "1100\n");
 	write(sys / "kernel/debug/dri/2/i915_frequency_info", "Actual freq: 850 MHz\n");
 	write(sys / "kernel/debug/dri/2/i915_gem_objects", "42 objects, 33554432 bytes\n");
+	write(proc / "3300/comm", "fixture-intel");
+	write(proc / "3300/fdinfo/3", "drm-driver: i915\ndrm-client-id: 90\ndrm-engine-capacity-render: 2\ndrm-cycles-render: 100\ndrm-total-cycles-render: 1000\ndrm-total-system: 65536 KiB\ndrm-resident-system: 32768 KiB\ndrm-memory-system: 32768 KiB\n");
+	fs::create_directories(proc / "3300/fd");
+	fs::create_symlink("/dev/dri/card2", proc / "3300/fd/3");
 	setenv("GTOP_SYSFS_ROOT", sys.string().c_str(), 1);
 	setenv("GTOP_PROC_ROOT", proc.string().c_str(), 1);
 	setenv("GTOP_DISABLE_NVIDIA_SMI", "1", 1);
@@ -114,6 +118,7 @@ int main() {
 	write(proc / "1234/fdinfo/3",
 	      "drm-driver: v3d\ndrm-client-id: 7\ndrm-engine-render: 350000000 ns\n"
 	      "drm-memory-vram: 2048 KiB\n");
+	write(proc / "3300/fdinfo/3", "drm-driver: i915\ndrm-client-id: 90\ndrm-engine-capacity-render: 2\ndrm-cycles-render: 600\ndrm-total-cycles-render: 2000\ndrm-total-system: 65536 KiB\ndrm-resident-system: 32768 KiB\ndrm-memory-system: 32768 KiB\n");
 	const auto second = provider->sample();
 
 	gtop::tui::Renderer renderer(140, 1000, gtop::theme::Theme(false, true), false);
@@ -166,6 +171,11 @@ int main() {
 	};
 	require(hasIntel("850 MHz") && hasIntel("650 MHz") && hasIntel("1100 MHz"), "legacy i915 frequency");
 	require(hasIntel("32 MiB") && hasIntel("42"), "legacy GEM allocation");
+	const auto intelProcess = std::find_if(foundIntel->processes.begin(), foundIntel->processes.end(),
+		[](const gtop::ProcessRow &r) { return r.pid == "3300"; });
+	require(intelProcess != foundIntel->processes.end(), "primary DRM node matches PCI adapter");
+	require(intelProcess->memory == "32 MiB", "resident and legacy aliases not double counted");
+	require(intelProcess->usage == 25.0, "cycle delta normalized by engine capacity");
 	std::cout << "PASS: V3D discovery, queue utilization, fdinfo process/API, and Jetson devfreq fixture\n";
 	fs::remove_all(root);
 	return 0;

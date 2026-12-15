@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <optional>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -43,6 +45,8 @@ using Clients = std::map<std::string, Client>;
 struct CollectResult {
 	Clients clients;
 	std::map<std::string, double> engineBusy;
+	std::map<std::string, uint64_t> engineCapacity, cycles, totalCycles;
+	std::map<std::string, double> resident, allocated, legacyMemory;
 };
 
 std::string read(const fs::path &p) {
@@ -294,7 +298,8 @@ CollectResult collect(const GpuDevice &gpu) {
 		     fd.increment(ec)) {
 			const auto target = fs::read_symlink(fd->path(), ec);
 			if (target.parent_path() != "/dev/dri") continue;
-			bool nodeMatches = target.filename() == gpu.path.parent_path().filename();
+			bool nodeMatches = !gpu.cardPath.empty() && target.filename() == gpu.cardPath.filename();
+			if (!nodeMatches && gpu.cardPath.empty()) nodeMatches = target.filename() == gpu.path.parent_path().filename();
 			if (!nodeMatches && target.filename().string().rfind("renderD", 0) == 0) {
 				std::error_code targetError, gpuError;
 				const auto targetDevice = fs::canonical(
@@ -315,12 +320,26 @@ CollectResult collect(const GpuDevice &gpu) {
 				if (key == "drm-driver:") driver = value;
 				if (key == "drm-pdev:") pdev = value;
 				if (key == "drm-client-id:") drmClientId = value;
-				if (key.rfind("drm-engine-", 0) == 0) {
+				const auto suffix = [&](size_t prefix) { auto k = key.substr(prefix); if (!k.empty() && k.back() == ':') k.pop_back(); return k; };
+				const auto unsignedValue = [&]() -> std::optional<uint64_t> {
+					if (value.empty() || !std::all_of(value.begin(), value.end(), [](unsigned char ch){return std::isdigit(ch);})) return {};
+					try { return std::stoull(value); } catch (...) { return {}; }
+				};
+				if (key.rfind("drm-engine-capacity-", 0) == 0) {
+					const auto v = unsignedValue();
+					if (v && *v > 0) c.engineCapacity[suffix(20)] = *v;
+				} else if (key.rfind("drm-total-cycles-", 0) == 0) {
+					if (auto v = unsignedValue()) c.totalCycles[suffix(17)] = *v;
+				} else if (key.rfind("drm-cycles-", 0) == 0) {
+					if (auto v = unsignedValue()) { c.cycles[suffix(11)] = *v; hasEngineCounters = true; }
+				} else if (key.rfind("drm-engine-", 0) == 0 && unit == "ns") {
 					hasEngineCounters = true;
 					auto engine = key.substr(11);
 					if (!engine.empty() && engine.back() == ':') engine.pop_back();
 					try {
-						const uint64_t nanoseconds = std::stoull(value);
+						const auto parsed = unsignedValue();
+						if (!parsed) continue;
+						const uint64_t nanoseconds = *parsed;
 						c.engineNs += nanoseconds;
 						c.engineTime[engine] += nanoseconds;
 					} catch (...) {
@@ -328,16 +347,27 @@ CollectResult collect(const GpuDevice &gpu) {
 					if (!c.engines.empty()) c.engines += ",";
 					c.engines += engine;
 				}
-				if (key.rfind("drm-memory-", 0) == 0 || key == "drm-total-memory:") {
-					try {
-						const double v = std::stod(value);
-						if (c.memoryMiB < 0) c.memoryMiB = 0;
-						c.memoryMiB += unit == "KiB" ? v / 1024
-						              : unit == "MiB" ? v
-						                              : v / 1048576;
-					} catch (...) {
-					}
-				}
+				// Current DRM resident/total and legacy memory aliases must not
+				// be summed together. The chosen figure is per-client, not VRAM.
+				auto memory = [&](const char *prefix, std::map<std::string,double> &regions) {
+					const std::string pre(prefix);
+					if (key.rfind(pre, 0) != 0 || key == "drm-total-cycles-" || key.rfind("drm-total-cycles-", 0) == 0) return;
+					const auto v = unsignedValue();
+					if (!v) return;
+					const double divisor = unit == "KiB" ? 1024.0 : unit == "MiB" ? 1.0 :
+						(unit.empty() || unit == "B") ? 1048576.0 : 0.0;
+					if (divisor > 0) regions[suffix(pre.size())] = static_cast<double>(*v) / divisor;
+				};
+				memory("drm-resident-", c.resident);
+				memory("drm-memory-", c.legacyMemory);
+				memory("drm-total-", c.allocated);
+			}
+			auto regions = c.resident;
+			for (const auto &entry : c.legacyMemory) regions.emplace(entry);
+			if (regions.empty()) regions = c.allocated;
+			if (!regions.empty()) {
+				c.memoryMiB = 0;
+				for (const auto &entry : regions) c.memoryMiB += entry.second;
 			}
 			const bool jetsonEngineClient =
 				gpu.driver == "nvgpu" && (driver == "tegra" || driver == "nvgpu") &&
@@ -364,55 +394,66 @@ CollectResult collect(const GpuDevice &gpu) {
 			}
 		}
 	}
-	for (const auto &[clientId, client] : clientsByDrmId) {
-		(void)clientId;
+	// Delta each unique DRM client before grouping by PID. Opening/closing
+	// a second client cannot inject its lifetime total into the next sample.
+	static std::map<std::string, std::map<std::string, Client>> previousByDevice;
+	auto &previous = previousByDevice[gpu.pci];
+	const auto now = Clock::now();
+	for (auto &[clientId, client] : clientsByDrmId) {
+		const auto old = previous.find(clientId);
+		if (old != previous.end()) {
+			const double seconds = std::chrono::duration<double>(now - old->second.sampled).count();
+			if (seconds > 0) {
+				for (auto &[engine, ns] : client.engineTime) {
+					const auto prev = old->second.engineTime.find(engine);
+					if (prev == old->second.engineTime.end()) continue;
+					if (ns < prev->second) { ns = prev->second; continue; }
+					const double capacity = client.engineCapacity.count(engine) ? client.engineCapacity.at(engine) : 1;
+					client.engineBusy[engine] = std::min(100.0, 100.0 * (ns - prev->second) / (seconds * 1e9 * capacity));
+				}
+				for (auto &[engine, cycles] : client.cycles) {
+					if (client.engineBusy.count(engine)) continue;
+					const auto p = old->second.cycles.find(engine), t = old->second.totalCycles.find(engine);
+					const auto curr = client.totalCycles.find(engine);
+					if (p == old->second.cycles.end() || t == old->second.totalCycles.end() || curr == client.totalCycles.end()) continue;
+					if (cycles < p->second) { cycles = p->second; continue; }
+					if (curr->second <= t->second) continue;
+					const double capacity = client.engineCapacity.count(engine) ? client.engineCapacity.at(engine) : 1;
+					client.engineBusy[engine] = std::min(100.0, 100.0 * (cycles - p->second) / (static_cast<double>(curr->second - t->second) * capacity));
+				}
+			}
+		}
+		client.sampled = now;
 		auto &process = out[client.pid];
 		if (process.pid.empty()) {
 			process.pid = client.pid;
 			process.name = client.name;
 			process.apis = apiFor(procRoot() / client.pid);
 		}
-		process.engineNs += client.engineNs;
 		if (client.memoryMiB >= 0) {
 			if (process.memoryMiB < 0) process.memoryMiB = 0;
 			process.memoryMiB += client.memoryMiB;
 		}
-		std::istringstream engines(client.engines);
-		std::string engine;
-		while (std::getline(engines, engine, ',')) {
-			if (!engine.empty() &&
-			    process.engines.find(engine) == std::string::npos) {
+		std::set<std::string> names;
+		for (const auto &entry : client.engineTime) names.insert(entry.first);
+		for (const auto &entry : client.cycles) names.insert(entry.first);
+		for (const auto &engine : names) {
+			if (process.engines.find(engine) == std::string::npos) {
 				if (!process.engines.empty()) process.engines += ",";
 				process.engines += engine;
 			}
 		}
+		for (const auto &[engine, busy] : client.engineBusy)
+			process.engineBusy[engine] += busy;
 	}
-	static std::map<std::string, std::map<std::string, Client>> previousByDevice;
-	auto &previous = previousByDevice[gpu.pci];
-	const auto now = Clock::now();
-	for (auto &[pid, c] : out) {
-		const auto old = previous.find(pid);
-		if (old != previous.end()) {
-			const double seconds =
-				std::chrono::duration<double>(now - old->second.sampled).count();
-			if (seconds > 0 && c.engineNs >= old->second.engineNs)
-				c.busy = std::min(
-					100.0, 100.0 * static_cast<double>(c.engineNs - old->second.engineNs) /
-					           (seconds * 1e9));
-			for (const auto &[engine, nanoseconds] : c.engineTime) {
-				const auto oldEngine = old->second.engineTime.find(engine);
-				if (oldEngine == old->second.engineTime.end() ||
-				    nanoseconds < oldEngine->second)
-					continue;
-				c.engineBusy[engine] =
-					std::min(100.0,
-					         100.0 * static_cast<double>(nanoseconds - oldEngine->second) /
-					             (seconds * 1e9));
-			}
+	previous = std::move(clientsByDrmId);
+	for (auto &[pid, process] : out) {
+		(void)pid;
+		for (auto &[engine, busy] : process.engineBusy) {
+			busy = std::min(100.0, busy);
+			process.busy = std::max(process.busy, busy);
 		}
-		c.sampled = now;
 	}
-	previous = out;
 	CollectResult result;
 	result.clients = std::move(out);
 	for (const auto &[pid, client] : result.clients) {
