@@ -359,6 +359,9 @@ void GPU::lookup(io_object_t io_accelerator) {
                 if (*value >= 0) {
                     if (*key == "vramUsedBytes") statistics.vramUsed = *value;
                     else if (*key == "vramFreeBytes") statistics.vramFree = *value;
+                    else if (*key == "gartUsedBytes") statistics.gartUsed = *value;
+                    else if (*key == "gartSizeBytes") statistics.gartSize = *value;
+                    else if (*key == "inUseSysMemoryBytes") statistics.sysMemUsed = *value;
                     else if (*key == "Core Clock(MHz)") statistics.coreClockMHz = *value;
                     else if (*key == "Memory Clock(MHz)") statistics.memoryClockMHz = *value;
                     else if (*key == "Temperature(C)") statistics.discreteTemp = *value;

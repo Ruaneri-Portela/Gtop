@@ -25,11 +25,17 @@ inline std::string vendor(std::string name, unsigned id = 0) {
     if (id == 0x106b || any(name, {"apple", "agx"})) return "Apple";
     return {};
 }
+inline bool hd3000(unsigned device) {
+    return device == 0x0112 || device == 0x0122 || device == 0x0116 || device == 0x0126;
+}
 inline std::string architecture(const std::string &maker, const std::string &model,
                                 unsigned device = 0) {
     const auto v = vendor(maker);
     const auto n = lower(model);
     if (v == "Intel") {
+        if (hd3000(device) || device == 0x0102 || device == 0x0106 || device == 0x010a ||
+            any(n, {"hd graphics 3000", "hd graphics 2000", "sandy bridge", "sandybridge", "snb gt2", "snb gt1"}))
+            return "Gen6 / Sandy Bridge";
         if (any(n, {"iris xe", "xe-lp", "tigerlake", "tiger lake", "alderlake", "alder lake", "raptorlake", "raptor lake", "dg1"}) ||
             device == 0x9a49 || device == 0x9a40 || device == 0x9a78 ||
             device == 0x9a60 || device == 0x46a6 || device == 0x46aa ||

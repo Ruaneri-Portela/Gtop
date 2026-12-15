@@ -658,6 +658,7 @@ public:
 			unsigned deviceId = 0;
 			try { deviceId = static_cast<unsigned>(std::stoul(gpu.deviceId, nullptr, 16)); } catch (...) {}
 			info.architecture = gtop::gpu::architecture(info.vendor, info.name, deviceId);
+			if (info.vendor == "Intel" && gtop::gpu::hd3000(deviceId)) info.name = "Intel HD Graphics 3000";
 			bool hasTemperature = false;
 
 			if (!gpu.path.empty() && gpu.driver != "nvgpu") {

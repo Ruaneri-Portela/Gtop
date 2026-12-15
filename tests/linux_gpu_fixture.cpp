@@ -90,6 +90,18 @@ int main() {
 	write(amd / "hwmon/hwmon1/temp2_input", "68000\n");
 	write(amd / "hwmon/hwmon1/power1_average", "12000000\n");
 
+	const auto intel = sys / "devices/pci0000:00/0000:00:02.0";
+	fs::create_directories(intel);
+	fs::create_directories(sys / "class/drm/card2");
+	fs::create_directories(sys / "bus/pci/drivers/i915");
+	fs::create_directory_symlink(intel, sys / "class/drm/card2/device");
+	fs::create_directory_symlink(sys / "bus/pci/drivers/i915", intel / "driver");
+	write(intel / "vendor", "0x8086\n");
+	write(intel / "device", "0x0126\n");
+	write(sys / "class/drm/card2/gt_RPn_freq_mhz", "650\n");
+	write(sys / "class/drm/card2/gt_RP0_freq_mhz", "1100\n");
+	write(sys / "kernel/debug/dri/2/i915_frequency_info", "Actual freq: 850 MHz\n");
+	write(sys / "kernel/debug/dri/2/i915_gem_objects", "42 objects, 33554432 bytes\n");
 	setenv("GTOP_SYSFS_ROOT", sys.string().c_str(), 1);
 	setenv("GTOP_PROC_ROOT", proc.string().c_str(), 1);
 	setenv("GTOP_DISABLE_NVIDIA_SMI", "1", 1);
@@ -144,6 +156,16 @@ int main() {
 	require(hasValue("1600 MHz") && hasValue("2200 MHz") && hasValue("900 MHz"), "AMD clock state and maximum");
 	require(hasValue("68 C") && hasValue("12.00 W"), "AMD hotspot and power");
 	require(hasValue("1.0/4.0 GiB") && hasValue("19.0%"), "AMD memory and memory activity");
+	const auto foundIntel = std::find_if(second.gpus.begin(), second.gpus.end(),
+		[](const gtop::GpuInfo &gpu) { return gpu.name == "Intel HD Graphics 3000"; });
+	require(foundIntel != second.gpus.end(), "HD3000 PCI discovery");
+	require(foundIntel->architecture == "Gen6 / Sandy Bridge", "HD3000 Gen6");
+	auto hasIntel = [&](const std::string &value) {
+		for (const auto &m : foundIntel->metrics) if (m.value == value) return true;
+		return false;
+	};
+	require(hasIntel("850 MHz") && hasIntel("650 MHz") && hasIntel("1100 MHz"), "legacy i915 frequency");
+	require(hasIntel("32 MiB") && hasIntel("42"), "legacy GEM allocation");
 	std::cout << "PASS: V3D discovery, queue utilization, fdinfo process/API, and Jetson devfreq fixture\n";
 	fs::remove_all(root);
 	return 0;

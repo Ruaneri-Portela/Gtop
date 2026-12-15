@@ -216,12 +216,17 @@ public:
 
 			} else {
 				// Intel Macs: IOAccelerator driver statistics, not Apple SoC sensors.
+				const bool intelGpu = info.vendor == "Intel";
+				if (intelGpu && stats.gartUsed >= 0 && stats.gartSize > 0) {
+					info.metrics.push_back({"GART aperture", gtop::fmt::ratio(stats.gartUsed / kMiB, stats.gartSize / kMiB), gtop::fmt::clampPercent(100.0 * stats.gartUsed / stats.gartSize)});
+				}
+				if (intelGpu && stats.sysMemUsed >= 0) info.metrics.push_back({"GPU system memory", gtop::fmt::mib(stats.sysMemUsed / kMiB)});
 				if (stats.vramUsed >= 0 && stats.vramFree >= 0) {
 					const double used = stats.vramUsed / kMiB;
 					const double total = used + stats.vramFree / kMiB;
-					if (total > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelVram), gtop::fmt::ratio(used, total), 100.0 * used / total});
+					if (total > 0) info.metrics.push_back({intelGpu ? "Driver graphics memory" : gtop::i18n::tr(gtop::i18n::Text::LabelVram), gtop::fmt::ratio(used, total), 100.0 * used / total});
 				} else if (stats.vramUsed >= 0) {
-					info.metrics.push_back({"VRAM used", gtop::fmt::mib(stats.vramUsed / kMiB)});
+					info.metrics.push_back({intelGpu ? "Driver graphics memory used" : "VRAM used", gtop::fmt::mib(stats.vramUsed / kMiB)});
 				}
 				if (stats.coreClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelClock), gtop::fmt::mhz(stats.coreClockMHz)});
 				if (stats.memoryClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), gtop::fmt::mhz(stats.memoryClockMHz)});

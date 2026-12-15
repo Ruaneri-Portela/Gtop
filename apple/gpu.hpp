@@ -70,6 +70,7 @@ class GPU {
         int64_t milliwatts = -1;
         double temp_c = -1;
         int64_t vramUsed = -1, vramFree = -1, memoryClockMHz = -1, coreClockMHz = -1;
+        int64_t gartUsed = -1, gartSize = -1, sysMemUsed = -1;
         int64_t discreteTemp = -1, fanRpm = -1, boardWatts = -1;
     };
 

@@ -464,6 +464,7 @@ public:
 			info.name = utf8(description.Description);
 			info.vendor = vendorName(description.VendorId);
 			info.architecture = gtop::gpu::architecture(info.vendor, info.name, description.DeviceId);
+			if (description.VendorId == 0x8086 && gtop::gpu::hd3000(description.DeviceId)) info.name = "Intel HD Graphics 3000";
 			info.driver = "DXGI";
 			{
 				std::ostringstream pci;
@@ -627,7 +628,7 @@ public:
 			}
 			if (description.VendorId == 0x8086) {
 				const gtop::win::LevelZeroReading *reading =
-					intelCount == 1 && levelZeroReadings.size() == 1 ? &levelZeroReadings.front() : nullptr;
+					info.architecture != "Gen6 / Sandy Bridge" && intelCount == 1 && levelZeroReadings.size() == 1 ? &levelZeroReadings.front() : nullptr;
 				if (reading) {
 					if (reading->maxClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMaxClock), gtop::fmt::mhz(reading->maxClockMHz)});
 					if (reading->memoryClockMHz > 0) info.metrics.push_back({gtop::i18n::tr(gtop::i18n::Text::LabelMemClock), gtop::fmt::mhz(reading->memoryClockMHz)});
@@ -648,7 +649,9 @@ public:
 					     reading->powerW >= 0 ? gtop::fmt::watts(reading->powerW)
 					                          : "N/A"});
 				}
-				if (!reading || (reading->clockMHz <= 0 && reading->temperatureC <= 0 &&
+				if (info.architecture == "Gen6 / Sandy Bridge")
+					info.notes.push_back("Legacy Intel WDDM: Level Zero unsupported; live counters depend on the installed driver.");
+				else if (!reading || (reading->clockMHz <= 0 && reading->temperatureC <= 0 &&
 				                 reading->powerW < 0))
 					info.notes.push_back(
 						gtop::i18n::tr(gtop::i18n::Text::NoteIntelTelemetryUnavailable));

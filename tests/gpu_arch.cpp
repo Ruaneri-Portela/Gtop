@@ -6,6 +6,11 @@ void require(bool ok, const char *msg) { if (!ok) { std::cerr << msg << '\n'; st
 int main() {
     using namespace gtop::gpu;
     require(architecture("Intel", "Iris Xe Graphics") == "Xe-LP", "Xe-LP");
+    require(architecture("Intel", "HD Graphics 3000") == "Gen6 / Sandy Bridge", "HD3000");
+    for (unsigned id : {0x0112u, 0x0122u, 0x0116u, 0x0126u}) {
+        require(hd3000(id) && architecture("Intel", "Unknown", id) == "Gen6 / Sandy Bridge", "HD3000 PCI");
+    }
+    require(!hd3000(0x0102) && !hd3000(0x0166), "HD2000 and Ivy Bridge distinct");
     require(architecture("Intel", "Unknown", 0x46a6) == "Xe-LP", "PCI Xe-LP");
     require(architecture("NVIDIA", "GeForce RTX 3050 Laptop GPU") == "Ampere", "Ampere");
     require(architecture("NVIDIA", "GeForce RTX 5090") == "Blackwell", "Blackwell");

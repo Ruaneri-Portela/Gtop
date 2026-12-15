@@ -19,6 +19,7 @@ não são atribuídos processos ou porcentagens fictícias a esses dispositivos.
 
 | Família | Windows | Linux | macOS |
 |---|---|---|---|
+| Gen6 / Sandy Bridge (HD 3000) | DXGI/PDH conforme WDDM legado | i915, sysfs, debugfs | IOAccelerator em Macs compatíveis |
 | Xe-LP | DXGI/PDH, Level Zero se disponível | i915/xe, DRM/hwmon | apenas driver compatível |
 | Ampere / Blackwell | DXGI/PDH, NVML | DRM, NVML/nvidia-smi | sem driver moderno nativo |
 | TeraScale2 | DXGI/PDH quando WDDM suporta; ADL Overdrive 5 e OpenCL legado | radeon, hwmon, OpenCL legado | IOKit/OpenCL em Macs Intel e versões compatíveis |
@@ -33,7 +34,10 @@ Sem driver/contador exposto, métricas ficam indisponíveis.
 Telemetria real: AMD Linux usa hwmon, estados DPM ativos, limites DPM,
 atividade de memória e sensores de junction/memória quando publicados.
 Radeon legado pode usar radeon_pm_info (debugfs somente leitura, se acessível).
-Intel Linux consulta i915 e xe. NVML no Windows diferencia clocks atuais e
+Intel Linux consulta i915 e xe. Sandy Bridge/HD 3000 também consulta limites
+RPn/RP0/RP1, boost, residência RC6 e alocações GEM no debugfs quando acessível.
+RC6 não é utilização e GEM não é VRAM física. No macOS Intel, GART e memória
+compartilhada são contadores distintos. HD 3000 não usa Level Zero. NVML no Windows diferencia clocks atuais e
 máximos e pode completar VRAM mesmo quando PDH informa apenas memória
 compartilhada. No macOS Intel, os campos de VRAM, clocks e sensores do
 IOAccelerator são condicionais ao driver; no Apple Silicon a RAM do sistema
