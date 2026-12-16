@@ -245,7 +245,7 @@ public:
 				row.gpu = gtop::fmt::percent(percentage);
 				row.usage = percentage; // estimated share of measured device activity
 				row.api = gtop::api::canonicalList(joinApis(activity));
-				row.engines = "N/A";
+				row.engines = gtop::api::enginesForApi(row.api);
 				row.memory = "N/A"; // process RSS is CPU memory, not GPU allocation
 				info.processes.push_back(std::move(row));
 			}
@@ -277,7 +277,7 @@ public:
 					row.pid = std::to_string(entry->pid);
 					row.name = entry->name;
 					row.api = entry->apis;
-					row.engines = "N/A";
+					row.engines = gtop::api::enginesForApi(row.api);
 					row.memory = "N/A"; // API loading does not prove GPU allocation
 					row.gpu = "N/A";
 					row.usage = -1.0;

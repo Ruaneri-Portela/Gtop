@@ -93,4 +93,44 @@ inline std::string canonicalList(const std::string &raw) {
 	return result.empty() ? "N/A" : result;
 }
 
+// Engines de hardware que uma API usa. O macOS não expõe contadores de engine
+// por processo (o AppUsage do IOGPU só tem API e tempo acumulado), e no
+// Windows/Linux um processo pode não ter contador; nesses casos a coluna
+// ENGINES é derivada da API em vez de ficar N/A.
+inline std::string enginesForApi(const std::string &apis) {
+	const std::string list = canonicalList(apis);
+	std::vector<std::string> engines;
+	const auto add = [&](const char *engine) {
+		if (std::find(engines.begin(), engines.end(), engine) == engines.end())
+			engines.push_back(engine);
+	};
+	size_t start = 0;
+	while (start <= list.size()) {
+		const size_t end = list.find(',', start);
+		const std::string token =
+		    list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+		if (token == "Metal" || token == "Vulkan" || token == "Direct3D" ||
+		    token == "WebGPU") {
+			add("3D");
+			add("Compute");
+		} else if (token == "OpenGL" || token == "EGL") {
+			add("3D");
+		} else if (token == "OpenCL" || token == "CUDA" || token == "Level Zero" ||
+		           token == "ROCm") {
+			add("Compute");
+		} else if (token == "NVML" || token == "NVAPI") {
+			add("GPU");
+		}
+		if (end == std::string::npos) break;
+		start = end + 1;
+	}
+	if (engines.empty()) return "GPU";
+	std::string result;
+	for (const auto &engine : engines) {
+		if (!result.empty()) result += ",";
+		result += engine;
+	}
+	return result;
+}
+
 } // namespace gtop::api

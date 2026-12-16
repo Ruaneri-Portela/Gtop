@@ -57,7 +57,9 @@ OpenCL não comprova compatibilidade com o EP nem mede atividade de kernels.
   processos e tabelas específicas de cada driver.
 - Coluna `API` padronizada entre os portes (Metal, Vulkan, OpenGL, OpenCL,
   Direct3D, CUDA, Level Zero...) e coluna `ENGINES` com as engines de hardware
-  por processo (render, compute, 3D, enc, dec...) quando o sistema as expõe.
+  por processo (render, compute, 3D, enc, dec...). Quando o sistema não expõe o
+  contador, as engines são derivadas da API (Metal → 3D,Compute; OpenCL →
+  Compute; OpenGL → 3D), sem ficar `N/A`.
 - Navegação: setas para percorrer processos, `Tab` para trocar de GPU e um card
   no topo com todos os dados do processo selecionado.
 - Interface em inglês (EN_US) e português do Brasil (PT_BR), com detecção por
@@ -252,8 +254,9 @@ de energia do driver CLPC e `apple/smc.cpp` lê temperatura e ventoinhas.
   (`PROC_PIDTASKINFO`). Processos que carregaram uma API de GPU mas não são
   clientes do IOGPU (OpenCL, por exemplo) são descobertos pelas regiões
   mapeadas com uma varredura incremental em cache e entram como `API only`
-  (GPU% `N/A`). No macOS a coluna `ENGINES` fica `N/A`: o sistema não expõe
-  contadores de engine de hardware por processo.
+  (GPU% `N/A`). No macOS o IOGPU não expõe contadores de engine por processo;
+  a coluna `ENGINES` é derivada da API (Metal → `3D,Compute`, OpenCL →
+  `Compute`, OpenGL → `3D`).
 
 ## Testes
 
@@ -290,6 +293,9 @@ ctest --test-dir build -C Debug --output-on-failure
 - A descoberta de processos por API no macOS é incremental e fica em cache por
   pid; um processo que carregue uma API depois da primeira varredura só aparece
   na próxima execução do Gtop.
+- No macOS as engines são derivadas da API, porque o sistema não expõe
+  contadores por processo: elas indicam o que a API pode usar, não qual engine
+  estava ocupada naquele instante.
 
 Créditos de código adaptado de outros projetos: veja
 `THIRD_PARTY_NOTICES.md`.

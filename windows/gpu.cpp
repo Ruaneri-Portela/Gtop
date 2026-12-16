@@ -751,7 +751,9 @@ public:
 				}
 				if (row.api.empty()) row.api = "N/A";
 				row.api = gtop::api::canonicalList(row.api);
-				row.engines = hardwareEngines.empty() ? "N/A" : hardwareEngines;
+				row.engines = hardwareEngines.empty() || hardwareEngines == "N/A"
+				                  ? gtop::api::enginesForApi(row.api)
+				                  : hardwareEngines;
 				const auto adapterProcesses =
 					processMemory == reading.processMemoryMiB.end()
 						? nullptr

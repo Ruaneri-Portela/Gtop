@@ -523,7 +523,9 @@ void appendClientRows(gtop::GpuInfo &info, const Clients &clients) {
 		row.usage = c.busy;
 		row.memory = c.memoryMiB < 0 ? "N/A" : gtop::fmt::mib(c.memoryMiB);
 		row.api = gtop::api::canonicalList(c.apis);
-		row.engines = c.engines.empty() ? "N/A" : c.engines;
+		row.engines = c.engines.empty() || c.engines == "N/A" || c.engines == "API only"
+		                  ? gtop::api::enginesForApi(row.api)
+		                  : c.engines;
 		info.processes.push_back(std::move(row));
 	}
 }
@@ -893,7 +895,8 @@ public:
 					                 ? "N/A"
 					                 : gtop::fmt::mib(number(process.memoryMiB));
 					row.api = gtop::api::canonicalList(process.apis);
-					row.engines = engines.empty() ? "N/A" : engines;
+					row.engines = engines.empty() ? gtop::api::enginesForApi(row.api)
+					                              : engines;
 					info.processes.push_back(std::move(row));
 				}
 				std::stable_sort(info.processes.begin(), info.processes.end(),

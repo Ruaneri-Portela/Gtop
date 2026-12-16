@@ -25,6 +25,7 @@ void checkEqual(const std::string &actual, const std::string &expected,
 int main() {
 	using gtop::api::canonical;
 	using gtop::api::canonicalList;
+	using gtop::api::enginesForApi;
 
 	checkEqual(canonical("libvulkan.so"), "Vulkan", "vulkan por biblioteca");
 	checkEqual(canonical("Metal"), "Metal", "metal");
@@ -44,6 +45,15 @@ int main() {
 	           "separadores mistos");
 	checkEqual(canonicalList(""), "N/A", "lista vazia");
 	checkEqual(canonicalList("API only,nvidia-smi"), "N/A", "só placeholders");
+
+	checkEqual(enginesForApi("Metal"), "3D,Compute", "engines de Metal");
+	checkEqual(enginesForApi("OpenCL"), "Compute", "engines de OpenCL");
+	checkEqual(enginesForApi("OpenGL"), "3D", "engines de OpenGL");
+	checkEqual(enginesForApi("Vulkan,OpenGL"), "3D,Compute", "engines sem duplicar");
+	checkEqual(enginesForApi("CUDA"), "Compute", "engines de CUDA");
+	checkEqual(enginesForApi("NVML"), "GPU", "engines de NVML");
+	checkEqual(enginesForApi("N/A"), "GPU", "sem API nunca fica N/A");
+	checkEqual(enginesForApi(""), "GPU", "lista vazia de API");
 
 	if (failures == 0) std::printf("Api: all checks passed\n");
 	return failures == 0 ? 0 : 1;
