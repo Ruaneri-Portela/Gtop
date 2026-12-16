@@ -1,16 +1,15 @@
 # Third-party notices
 
-Gtop é distribuído sob a Apache License 2.0. Partes da coleta no macOS foram
-adaptadas dos projetos abaixo.
+**English** | [Português (Brasil)](THIRD_PARTY_NOTICES.pt-BR.md)
+
+Gtop is distributed under the Apache License 2.0. Parts of the macOS collector were adapted from the following projects.
 
 ## macpow
 
-- Origem: <https://github.com/k06a/macpow>
-- Licença: MIT
+- Source: <https://github.com/k06a/macpow>
+- License: MIT
 - Copyright: Copyright (c) 2026 Anton Bukov
-- Uso no Gtop: protocolo de enumeração/leitura do AppleSMC e a tabela de IDs de
-  relatórios de energia do driver CLPC (por sua vez derivada do macmon), com
-  os índices do macOS 27.
+- Use in Gtop: AppleSMC enumeration/read protocol and CLPC energy-report ID table (derived from macmon), including macOS 27 indices.
 
 ```
 MIT License
@@ -38,10 +37,9 @@ SOFTWARE.
 
 ## btop
 
-- Origem: <https://github.com/aristocratos/btop>
-- Licença: Apache License 2.0
+- Source: <https://github.com/aristocratos/btop>
+- License: Apache License 2.0
 - Copyright: Copyright 2021 Aristocratos (jakob@qvantnet.com)
-- Uso no Gtop: protocolo de acesso ao AppleSMC e a conta de memória usada
-  (`host_statistics64`), além dos heurísticos de sensores IOHID.
+- Use in Gtop: AppleSMC access protocol, used-memory calculation (`host_statistics64`) and IOHID sensor heuristics.
 
-O texto completo da Apache License 2.0 está em `LICENSE`.
+The full [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) text is available from Apache.
