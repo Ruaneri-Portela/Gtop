@@ -187,6 +187,23 @@ std::string lower(std::string s) {
 std::vector<GpuDevice> discover() {
 	std::vector<GpuDevice> result;
 	std::error_code ec;
+	// On Raspberry Pi 5 the display controller is exposed as a separate
+	// vc4-drm card from the V3D 3D engine. It is part of the same SoC GPU,
+	// not a second GPU; prefer the V3D node, which provides actual GPU metrics.
+	bool hasV3d = false;
+	for (fs::directory_iterator it(sysRoot() / "class/drm", ec), end; it != end;
+	     it.increment(ec)) {
+		const auto p = it->path();
+		if (p.filename().string().rfind("card", 0) != 0 ||
+		    p.filename().string().find('-') != std::string::npos ||
+		    !fs::exists(p / "device"))
+			continue;
+		if (fs::read_symlink(p / "device/driver", ec).filename().string() == "v3d") {
+			hasV3d = true;
+			break;
+		}
+	}
+	ec.clear();
 	for (fs::directory_iterator it(sysRoot() / "class/drm", ec), end; it != end;
 	     it.increment(ec)) {
 		const auto p = it->path();
@@ -197,6 +214,7 @@ std::vector<GpuDevice> discover() {
 		const auto dev = p / "device";
 		const std::string driver = fs::read_symlink(dev / "driver", ec).filename().string();
 		const auto canonical = fs::canonical(dev, ec);
+		if (hasV3d && driver == "vc4-drm") continue;
 		// Nós de display do Tegra não são a GPU 3D.
 		if (driver == "nv_platform") continue;
 		if (driver == "drm" &&

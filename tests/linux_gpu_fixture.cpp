@@ -41,6 +41,13 @@ int main() {
 	fs::create_directory_symlink(sys / "bus/platform/drivers/v3d",
 	                             sys / "devices/platform/v3d0/driver");
 	write(sys / "devices/platform/v3d0/device", "0x1234\n");
+	fs::create_directories(sys / "devices/platform/gpu");
+	fs::create_directories(sys / "bus/platform/drivers/vc4-drm");
+	fs::create_directories(sys / "class/drm/card8");
+	fs::create_directory_symlink(sys / "devices/platform/gpu",
+	                             sys / "class/drm/card8/device");
+	fs::create_directory_symlink(sys / "bus/platform/drivers/vc4-drm",
+	                             sys / "devices/platform/gpu/driver");
 	fs::create_directories(sys / "class/devfreq/17000000.gpu");
 	write(sys / "class/devfreq/17000000.gpu/name", "gpu\n");
 	write(sys / "class/devfreq/17000000.gpu/load", "420\n");
@@ -130,6 +137,9 @@ int main() {
 
 	require(output.find("Broadcom") != std::string::npos,
 	        "V3D GPU should be identified as Broadcom");
+	require(std::count_if(second.gpus.begin(), second.gpus.end(),
+	                     [](const gtop::GpuInfo &gpu) { return gpu.vendor == "Broadcom"; }) == 1,
+	        "vc4-drm display node must not be counted as a second GPU alongside V3D");
 	require(output.find("VideoCore queues") != std::string::npos,
 	        "V3D queue table should be rendered");
 	require(output.find("25.0%") != std::string::npos,
